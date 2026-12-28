@@ -2,7 +2,9 @@
 package com.netscope.discovery;
 
 import com.netscope.core.model.NetworkInterfaceInfo;
+import com.netscope.core.model.GatewayInfo;
 
+import java.util.Optional;
 import java.util.List;
 
 public class NetScopeApplication {
@@ -38,6 +40,46 @@ public class NetScopeApplication {
 
             System.out.println("-----------------------------------------");
         }
+        System.out.println("\nNETWORK GATEWAY");
+        System.out.println("-----------------------------------------");
+
+        try {
+
+            SystemGatewayResolver gatewayResolver =
+                    new SystemGatewayResolver();
+
+            Optional<GatewayInfo> gateway =
+                    gatewayResolver.detectDefaultGateway();
+
+            if (gateway.isPresent()) {
+
+                GatewayInfo info = gateway.get();
+
+                System.out.println(
+                        "Gateway IP       : " + info.ipAddress()
+                );
+
+                System.out.println(
+                        "Active Interface : " + info.interfaceName()
+                );
+
+                System.out.println("Route Status     : DEFAULT");
+
+            } else {
+
+                System.out.println("No default gateway found.");
+
+            }
+
+        } catch (Exception e) {
+
+            System.err.println(
+                    "Gateway detection failed: " + e.getMessage()
+            );
+
+        }
+
+        System.out.println("-----------------------------------------");
     }
 }
 
