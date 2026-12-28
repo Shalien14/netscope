@@ -14,6 +14,7 @@ import com.netscope.core.model.NetworkInterfaceInfo;
 import com.netscope.monitoring.DiagnosticHistoryRepository;
 import com.netscope.monitoring.MonitoringConfiguration;
 import com.netscope.monitoring.NetworkHealthConfiguration;
+import com.netscope.monitoring.NetworkHealthHistoryRepository;
 import com.netscope.monitoring.NetworkHealthReport;
 import com.netscope.monitoring.NetworkHealthService;
 import com.netscope.monitoring.NetworkMonitoringService;
@@ -159,7 +160,7 @@ public final class NetScopeRuntimeFactory {
         return new RuntimeImpl(startedAt, interfaces, gateway, subnet, arpDevices, responsiveHosts,
                 deviceRegistry, monitoringService, Optional.of(healthReport),
                 persistedHealthId == null ? OptionalLong.empty() : OptionalLong.of(persistedHealthId),
-                previousDiagnostic,
+                healthHistory, diagnosticHistory, previousDiagnostic,
                 sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds());
     }
 
@@ -174,6 +175,8 @@ public final class NetScopeRuntimeFactory {
             NetworkMonitoringService monitoringService,
             Optional<NetworkHealthReport> initialHealthReport,
             OptionalLong initialHealthSnapshotId,
+            NetworkHealthHistoryRepository healthHistoryRepository,
+            DiagnosticHistoryRepository diagnosticHistoryRepository,
             Optional<StoredDiagnosticReport> previousDiagnosticReport,
             boolean sentinelEnabled,
             long monitoringIntervalSeconds

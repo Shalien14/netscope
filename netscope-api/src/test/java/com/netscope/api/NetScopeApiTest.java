@@ -9,9 +9,27 @@ import com.netscope.core.model.GatewayInfo;
 import com.netscope.core.model.LocalSubnet;
 import com.netscope.core.model.NetworkInterfaceInfo;
 import com.netscope.discovery.NetScopeRuntime;
+import com.netscope.monitoring.DiagnosticCategory;
+import com.netscope.monitoring.DiagnosticConfidence;
+import com.netscope.monitoring.DiagnosticEvidence;
+import com.netscope.monitoring.DiagnosticFinding;
+import com.netscope.monitoring.DiagnosticHistoryRepository;
+import com.netscope.monitoring.DiagnosticReport;
+import com.netscope.monitoring.DiagnosticSeverity;
+import com.netscope.monitoring.DnsHealthMeasurement;
 import com.netscope.monitoring.DeviceMonitoringSnapshot;
 import com.netscope.monitoring.DeviceMonitoringStatus;
 import com.netscope.monitoring.DeviceStatus;
+import com.netscope.monitoring.HealthStatus;
+import com.netscope.monitoring.LatencyMeasurement;
+import com.netscope.monitoring.NetworkHealthAssessment;
+import com.netscope.monitoring.NetworkHealthHistoryRepository;
+import com.netscope.monitoring.NetworkHealthSnapshot;
+import com.netscope.monitoring.NetworkQuality;
+import com.netscope.monitoring.NetworkQualityAssessment;
+import com.netscope.monitoring.PacketLossMeasurement;
+import com.netscope.monitoring.StoredDiagnosticReport;
+import com.netscope.monitoring.StoredNetworkHealthSnapshot;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,10 +44,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.OptionalLong;
 
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -195,5 +217,177 @@ class NetScopeApiTest {
         org.junit.jupiter.api.Assertions.assertEquals("2026-12-01T10:15:30Z", json.get("firstSeen").asText());
         org.junit.jupiter.api.Assertions.assertFalse(json.has("macAddress"));
         org.junit.jupiter.api.Assertions.assertFalse(json.has("lastMonitoringEvaluationTime"));
+    }
+
+    @Test
+    void latestHealthEndpointReturnsSnapshotAssessmentAndAllAvailableMeasurements() throws Exception {
+        NetworkHealthHistoryRepository history = mock(NetworkHealthHistoryRepository.class);
+        when(runtime.healthHistoryRepository()).thenReturn(history);
+        Instant measuredAt = Instant.parse("2026-12-01T10:22:00Z");
+        LatencyMeasurement latency = new LatencyMeasurement("gateway", 2, 3, 4, 2, measuredAt);
+        PacketLossMeasurement loss = new PacketLossMeasurement("gateway", 4, 3, 1, 25, measuredAt);
+        DnsHealthMeasurement dns = new DnsHealthMeasurement(HealthStatus.HEALTHY,
+                2, 2, 0, List.of(), Optional.of(latency), measuredAt);
+        NetworkHealthSnapshot snapshot = new NetworkHealthSnapshot(HealthStatus.HEALTHY,
+                HealthStatus.DEGRADED, Optional.of(dns), Optional.of(latency), Optional.of(latency),
+                Optional.of(loss), Optional.of(loss), new NetworkQualityAssessment(NetworkQuality.ELEVATED,
+                List.of("internet latency elevated")), measuredAt);
+        NetworkHealthAssessment assessment = new NetworkHealthAssessment(HealthStatus.DEGRADED,
+                "External connectivity is impaired.", List.of("Internet probe was partial."),
+                List.of("gateway probe", "internet probe"), measuredAt.plusSeconds(1));
+        when(history.findLatest()).thenReturn(Optional.of(new StoredNetworkHealthSnapshot(7, snapshot, assessment)));
+
+        mvc.perform(get("/api/v1/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.snapshotId").value(7))
+                .andExpect(jsonPath("$.overallStatus").value("DEGRADED"))
+                .andExpect(jsonPath("$.gatewayStatus").value("HEALTHY"))
+                .andExpect(jsonPath("$.externalConnectivityStatus").value("DEGRADED"))
+                .andExpect(jsonPath("$.dns.status").value("HEALTHY"))
+                .andExpect(jsonPath("$.gatewayLatency.measuredAt").value("2026-12-01T10:22:00Z"))
+                .andExpect(jsonPath("$.gatewayPacketLoss.lossPercentage").value(25.0))
+                .andExpect(jsonPath("$.networkQuality").value("ELEVATED"))
+                .andExpect(jsonPath("$.assessmentExplanation").value("External connectivity is impaired."))
+                .andExpect(jsonPath("$.assessedAt").value("2026-12-01T10:22:01Z"));
+    }
+
+    @Test
+    void healthEndpointFallsBackToInMemoryStartupReportAndDoesNotInventMeasurements() throws Exception {
+        NetworkHealthHistoryRepository history = mock(NetworkHealthHistoryRepository.class);
+        when(runtime.healthHistoryRepository()).thenReturn(history);
+        when(history.findLatest()).thenReturn(Optional.empty());
+        when(runtime.initialHealthReport()).thenReturn(Optional.of(new com.netscope.monitoring.NetworkHealthReport(
+                new NetworkHealthSnapshot(HealthStatus.UNKNOWN, HealthStatus.UNKNOWN,
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                        NetworkQualityAssessment.unknown(), STARTED),
+                new NetworkHealthAssessment(HealthStatus.UNKNOWN, "Not enough evidence.", List.of(),
+                        List.of(), STARTED))));
+
+        mvc.perform(get("/api/v1/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.snapshotTimestamp").value("2026-12-01T10:15:30Z"))
+                .andExpect(jsonPath("$.overallStatus").value("UNKNOWN"))
+                .andExpect(jsonPath("$.dnsStatus").value("UNKNOWN"))
+                .andExpect(jsonPath("$.dns").doesNotExist())
+                .andExpect(jsonPath("$.gatewayLatency").doesNotExist())
+                .andExpect(jsonPath("$.externalPacketLoss").doesNotExist());
+    }
+
+    @Test
+    void missingHealthDataReturnsConsistentNotFoundResponse() throws Exception {
+        NetworkHealthHistoryRepository history = mock(NetworkHealthHistoryRepository.class);
+        when(runtime.healthHistoryRepository()).thenReturn(history);
+        when(history.findLatest()).thenReturn(Optional.empty());
+        when(runtime.initialHealthReport()).thenReturn(Optional.empty());
+
+        mvc.perform(get("/api/v1/health"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.timestamp").exists());
+    }
+
+    @Test
+    void healthHistoryIsBoundedAndSortedNewestFirst() throws Exception {
+        NetworkHealthHistoryRepository history = mock(NetworkHealthHistoryRepository.class);
+        when(runtime.healthHistoryRepository()).thenReturn(history);
+        NetworkHealthSnapshot older = minimalHealth(STARTED);
+        NetworkHealthSnapshot newer = minimalHealth(STARTED.plusSeconds(60));
+        NetworkHealthAssessment olderAssessment = assessment(older.measuredAt());
+        NetworkHealthAssessment newerAssessment = assessment(newer.measuredAt());
+        when(history.findRecent(2)).thenReturn(List.of(
+                new StoredNetworkHealthSnapshot(10, older, olderAssessment),
+                new StoredNetworkHealthSnapshot(11, newer, newerAssessment)));
+
+        mvc.perform(get("/api/v1/health/history").param("limit", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(2))
+                .andExpect(jsonPath("$.snapshots[0].snapshotId").value(11))
+                .andExpect(jsonPath("$.snapshots[1].snapshotId").value(10));
+        mvc.perform(get("/api/v1/health/history").param("limit", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void latestDiagnosticIncludesFindingsAndTimestampedEvidence() throws Exception {
+        DiagnosticHistoryRepository history = mock(DiagnosticHistoryRepository.class);
+        when(runtime.diagnosticHistoryRepository()).thenReturn(history);
+        Instant at = STARTED.plusSeconds(30);
+        DiagnosticFinding finding = finding("SNTL-DNS-01", at);
+        DiagnosticReport report = new DiagnosticReport("DNS resolution is failing.", List.of(finding), at);
+        when(history.findLatest()).thenReturn(Optional.of(new StoredDiagnosticReport(28, report)));
+
+        mvc.perform(get("/api/v1/diagnostics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportId").value(28))
+                .andExpect(jsonPath("$.reportTimestamp").value("2026-12-01T10:16:00Z"))
+                .andExpect(jsonPath("$.findingCount").value(1))
+                .andExpect(jsonPath("$.findings[0].severity").value("WARNING"))
+                .andExpect(jsonPath("$.findings[0].confidence").value("HIGH"))
+                .andExpect(jsonPath("$.findings[0].category").value("DNS"))
+                .andExpect(jsonPath("$.findings[0].supportingEvidence[0].observedAt")
+                        .value("2026-12-01T10:16:00Z"))
+                .andExpect(jsonPath("$.findings[0].recommendedNextAction").exists());
+    }
+
+    @Test
+    void diagnosticsSupportsEmptyReportsHistoryAndReportLookup() throws Exception {
+        DiagnosticHistoryRepository history = mock(DiagnosticHistoryRepository.class);
+        when(runtime.diagnosticHistoryRepository()).thenReturn(history);
+        StoredDiagnosticReport older = new StoredDiagnosticReport(2,
+                new DiagnosticReport("No issue found.", List.of(), STARTED));
+        StoredDiagnosticReport newer = new StoredDiagnosticReport(3,
+                new DiagnosticReport("Insufficient evidence.", List.of(), STARTED.plusSeconds(1)));
+        when(history.findLatest()).thenReturn(Optional.of(newer));
+        when(history.findRecent(2)).thenReturn(List.of(older, newer));
+        when(history.findById(2)).thenReturn(Optional.of(older));
+
+        mvc.perform(get("/api/v1/diagnostics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.findingCount").value(0))
+                .andExpect(jsonPath("$.findings").isEmpty());
+        mvc.perform(get("/api/v1/diagnostics/history").param("limit", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reports[0].reportId").value(3))
+                .andExpect(jsonPath("$.reports[1].reportId").value(2));
+        mvc.perform(get("/api/v1/diagnostics/2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportId").value(2));
+        mvc.perform(get("/api/v1/diagnostics/99"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        mvc.perform(get("/api/v1/diagnostics/history").param("limit", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void openApiAndSwaggerUiAreAvailableByDefault() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.title").value("NetScope API"))
+                .andExpect(jsonPath("$.paths['/api/v1/health']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/diagnostics/{id}']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/health'].get.responses['500']").exists())
+                .andExpect(jsonPath("$.components.schemas.ApiErrorResponse").exists());
+        mvc.perform(get("/swagger-ui/index.html"))
+                .andExpect(status().isOk());
+    }
+
+    private static NetworkHealthSnapshot minimalHealth(Instant at) {
+        return new NetworkHealthSnapshot(HealthStatus.UNKNOWN, HealthStatus.UNKNOWN,
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                NetworkQualityAssessment.unknown(), at);
+    }
+
+    private static NetworkHealthAssessment assessment(Instant at) {
+        return new NetworkHealthAssessment(HealthStatus.UNKNOWN, "Unknown.", List.of(), List.of(), at);
+    }
+
+    private static DiagnosticFinding finding(String id, Instant at) {
+        return new DiagnosticFinding(id, DiagnosticCategory.DNS, DiagnosticSeverity.WARNING,
+                DiagnosticConfidence.HIGH, "DNS resolution issue", "Configured DNS checks failed.",
+                List.of(new DiagnosticEvidence("DNS probe", "2 hostnames failed", at)),
+                "Check the configured resolver.", at);
     }
 }

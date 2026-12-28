@@ -190,11 +190,25 @@ Available read-only endpoints:
 | `GET` | `/api/v1/network/gateway` | Cached gateway details and an availability flag. |
 | `GET` | `/api/v1/network/subnet` | Cached subnet details and an availability flag. |
 | `GET` | `/api/v1/devices` | Persisted device identity plus current monitoring status and evaluation time. |
+| `GET` | `/api/v1/health` | Latest persisted health snapshot and combined assessment. Falls back to the startup report if no stored snapshot exists. |
+| `GET` | `/api/v1/health/history?limit=20` | Recent persisted health snapshots, newest first (`limit` 1–100). |
+| `GET` | `/api/v1/diagnostics` | Latest persisted Sentinel report, including findings and evidence. |
+| `GET` | `/api/v1/diagnostics/history?limit=20` | Recent Sentinel reports, newest first (`limit` 1–100). |
+| `GET` | `/api/v1/diagnostics/{id}` | One Sentinel report by its positive database ID. |
+
+Interactive API documentation is available at `http://127.0.0.1:8080/swagger-ui/index.html`; the OpenAPI document is at `/v3/api-docs`. Documentation can be disabled with `NETSCOPE_API_OPENAPI_ENABLED=false`. Swagger and OpenAPI are protected by the same authentication policy as the API when remote access is enabled.
+
+Health and diagnostic responses are API DTOs. They include persisted IDs, timestamps, status/assessment details, measurements, findings, and supporting evidence without exposing database entities. History limits default to 20 and reject values outside 1–100. Missing latest reports and unknown diagnostic IDs return a safe JSON `404`; malformed IDs and invalid limits return `400`.
 
 Example:
 
 ```sh
 curl http://127.0.0.1:8080/api/v1/devices
+curl http://127.0.0.1:8080/api/v1/health
+curl 'http://127.0.0.1:8080/api/v1/health/history?limit=10'
+curl http://127.0.0.1:8080/api/v1/diagnostics
+curl 'http://127.0.0.1:8080/api/v1/diagnostics/history?limit=10'
+curl http://127.0.0.1:8080/api/v1/diagnostics/1
 ```
 
 `GET /api/v1/system` returns a response shaped like:
@@ -211,7 +225,89 @@ curl http://127.0.0.1:8080/api/v1/devices
 
 The `version` field is omitted when package version metadata is not available.
 
-The initial discovery, active scan, health assessment, and first monitoring cycle complete as the runtime starts, before HTTP requests are served. Device monitoring remains on its existing 30-second schedule. This batch is read-only and has no authentication; keep the listener on localhost. A later batch can add authentication before any broader network binding.
+Health response example (optional measurement objects appear only when measurements exist):
+
+```json
+{
+  "snapshotId": 12,
+  "snapshotTimestamp": "2026-12-01T10:22:00Z",
+  "overallStatus": "DEGRADED",
+  "gatewayStatus": "HEALTHY",
+  "externalConnectivityStatus": "DEGRADED",
+  "dnsStatus": "HEALTHY",
+  "gatewayLatency": {
+    "target": "gateway",
+    "minimumMillis": 2.0,
+    "averageMillis": 3.0,
+    "maximumMillis": 4.0,
+    "sampleCount": 2,
+    "measuredAt": "2026-12-01T10:22:00Z"
+  },
+  "networkQuality": "ELEVATED",
+  "assessmentExplanation": "External connectivity is impaired.",
+  "assessedAt": "2026-12-01T10:22:01Z"
+}
+```
+
+Diagnostic response example:
+
+```json
+{
+  "reportId": 28,
+  "reportTimestamp": "2026-12-01T10:16:00Z",
+  "summary": "DNS resolution is failing.",
+  "findingCount": 1,
+  "findings": [{
+    "id": "SNTL-DNS-01",
+    "category": "DNS",
+    "severity": "WARNING",
+    "confidence": "HIGH",
+    "title": "DNS resolution issue",
+    "explanation": "Configured DNS checks failed.",
+    "supportingEvidence": [{
+      "source": "DNS probe",
+      "observation": "2 hostnames failed",
+      "observedAt": "2026-12-01T10:16:00Z"
+    }],
+    "recommendedNextAction": "Check the configured resolver.",
+    "detectedAt": "2026-12-01T10:16:00Z"
+  }]
+}
+```
+
+The initial discovery, active scan, health assessment, and first monitoring cycle complete as the runtime starts, before HTTP requests are served. Device monitoring remains on its existing 30-second schedule. The default listener is localhost-only and has no login prompt. CORS is disabled unless exact origins are configured; wildcard origins are rejected. CORS allows only GET and OPTIONS and the Accept, Authorization, and Content-Type headers.
+
+### Remote deployment
+
+Remote binding is disabled by default. A non-loopback `server.address` causes startup to fail unless remote access is explicitly enabled, TLS is enabled, and credentials are present. Remote mode uses HTTP Basic authentication for API and documentation requests. Keep the username and password in environment variables or a secret manager, not in source control. Supply a TLS keystore through Spring Boot's standard `server.ssl.*` properties.
+
+Example environment setup (replace the values and keystore location with deployment secrets):
+
+```sh
+export NETSCOPE_API_REMOTE_ACCESS_ENABLED=true
+export NETSCOPE_API_USERNAME=netscope-reader
+export NETSCOPE_API_PASSWORD='use-a-long-secret-from-your-secret-manager'
+export NETSCOPE_API_CORS_ALLOWED_ORIGINS='https://console.example.test'
+mvn -pl netscope-api spring-boot:run \
+  -Dspring-boot.run.arguments='--server.address=0.0.0.0 --server.ssl.enabled=true --server.ssl.key-store=file:/secure/path/netscope.p12 --server.ssl.key-store-password=... --server.ssl.key-store-type=PKCS12'
+```
+
+The application refuses non-loopback binding if any of those requirements is missing. CORS origins must be explicit HTTP(S) scheme and host values without paths, credentials, query strings, or fragments. CORS is a browser policy; it does not replace authentication or TLS. No actuator or management endpoints are enabled.
+
+### API settings
+
+| Setting | Environment variable / property | Default |
+| --- | --- | --- |
+| Bind address | `server.address` | `127.0.0.1` |
+| Port | `server.port` | `8080` |
+| Remote access opt-in | `NETSCOPE_API_REMOTE_ACCESS_ENABLED` / `netscope.api.remote-access-enabled` | `false` |
+| Remote username | `NETSCOPE_API_USERNAME` / `netscope.api.username` | unset |
+| Remote password | `NETSCOPE_API_PASSWORD` / `netscope.api.password` | unset |
+| CORS origins, comma-separated | `NETSCOPE_API_CORS_ALLOWED_ORIGINS` / `netscope.api.cors.allowed-origins` | empty (CORS disabled) |
+| OpenAPI and Swagger | `NETSCOPE_API_OPENAPI_ENABLED` / `netscope.api.openapi.enabled` | `true` |
+| Health and diagnostic history limit | `limit` query parameter | `20`, range 1–100 |
+
+For a React development server, set `NETSCOPE_API_CORS_ALLOWED_ORIGINS=http://localhost:3000` (or the actual exact origin used by the development server). With credentials enabled in remote mode, the configured origins remain explicit; wildcard values are rejected. Local API access does not require authentication because the listener is loopback-only. Remote mode requires HTTP Basic credentials, TLS, and explicit opt-in, and it protects API, OpenAPI, and Swagger requests. The API adds no management endpoints. Exposing network inventory on a LAN or public network reveals device names, addresses, and health state, so use a trusted TLS termination/deployment and strong managed credentials.
 
 ### Measurement limitations
 

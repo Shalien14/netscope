@@ -17,6 +17,11 @@ import java.util.logging.Logger;
 public class ApiExceptionHandler {
     private static final Logger LOGGER = Logger.getLogger(ApiExceptionHandler.class.getName());
 
+    @ExceptionHandler(ApiResourceNotFoundException.class)
+    public ResponseEntity<ApiErrorResponse> missingResource(ApiResourceNotFoundException exception) {
+        return response(HttpStatus.NOT_FOUND, "NOT_FOUND", "The requested resource was not found.");
+    }
+
     @ExceptionHandler({NoHandlerFoundException.class, NoResourceFoundException.class})
     public ResponseEntity<ApiErrorResponse> notFound(Exception exception) {
         return response(HttpStatus.NOT_FOUND, "NOT_FOUND", "The requested resource was not found.");

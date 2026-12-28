@@ -7,6 +7,8 @@ import com.netscope.core.model.HostProbeResult;
 import com.netscope.core.model.LocalSubnet;
 import com.netscope.core.model.NetworkInterfaceInfo;
 import com.netscope.monitoring.DeviceMonitoringSnapshot;
+import com.netscope.monitoring.DiagnosticHistoryRepository;
+import com.netscope.monitoring.NetworkHealthHistoryRepository;
 import com.netscope.monitoring.NetworkHealthReport;
 import com.netscope.monitoring.StoredDiagnosticReport;
 
@@ -36,6 +38,10 @@ public interface NetScopeRuntime extends AutoCloseable {
     Optional<NetworkHealthReport> initialHealthReport();
 
     OptionalLong initialHealthSnapshotId();
+
+    NetworkHealthHistoryRepository healthHistoryRepository();
+
+    DiagnosticHistoryRepository diagnosticHistoryRepository();
 
     Optional<StoredDiagnosticReport> previousDiagnosticReport();
 
