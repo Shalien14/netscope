@@ -2,7 +2,11 @@
 package com.netscope.discovery;
 
 import com.netscope.core.model.NetworkInterfaceInfo;
+
+import com.netscope.core.model.Device;
+
 import com.netscope.core.model.GatewayInfo;
+import com.netscope.core.discovery.DeviceDiscovery;
 
 import java.util.Optional;
 import java.util.List;
@@ -80,6 +84,68 @@ public class NetScopeApplication {
         }
 
         System.out.println("-----------------------------------------");
+
+        System.out.println("\nDISCOVERED DEVICES");
+        System.out.println("------------------------------------------------");
+
+        try {
+
+            DeviceDiscovery deviceDiscovery =
+                    new ArpDeviceDiscovery();
+
+            List<Device> devices =
+                    deviceDiscovery.discoverDevices();
+
+            if (devices.isEmpty()) {
+
+                System.out.println(
+                        "No devices found in the ARP table."
+                );
+
+            } else {
+
+                System.out.println(
+                        "Devices observed: " + devices.size()
+                );
+
+                for (Device device : devices) {
+
+                    System.out.println(
+                            "Device ID  : " + device.id()
+                    );
+
+                    System.out.println(
+                            "IP Address : " + device.ipAddress()
+                    );
+
+                    System.out.println(
+                            "MAC Address: " + device.macAddress()
+                    );
+
+                    System.out.println(
+                            "Hostname   : " +
+                            (device.hostname() == null
+                                    ? "Unknown"
+                                    : device.hostname())
+                    );
+
+                    System.out.println(
+                            "Observed At: " + device.lastSeen()
+                    );
+
+                    System.out.println(
+                            "------------------------------------------------"
+                    );
+                }
+            }
+
+        } catch (Exception e) {
+
+            System.err.println(
+                    "Device discovery failed: " + e.getMessage()
+            );
+        }
+
     }
 }
 
