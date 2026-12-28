@@ -2,9 +2,14 @@ package com.netscope.monitoring;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DeviceStatusEvaluatorTest {
 
@@ -49,5 +54,51 @@ class DeviceStatusEvaluatorTest {
                 evaluator.recordSuccess(deviceId));
         assertEquals(new DeviceMonitoringStatus(DeviceStatus.SUSPECTED_OFFLINE, 1),
                 evaluator.recordFailure(deviceId));
+    }
+
+    @Test
+    void evaluationSnapshotPreservesLastEvaluatedAndLastChangedTimes() {
+        Instant first = Instant.parse("2026-01-01T12:00:00Z");
+        Instant second = first.plusSeconds(30);
+        MutableClock clock = new MutableClock(first);
+        DeviceStatusEvaluator timestamped = new DeviceStatusEvaluator(3, clock);
+
+        timestamped.recordFailure(deviceId);
+        clock.set(second);
+        timestamped.recordFailure(deviceId);
+        Map<UUID, DeviceStatusEvaluation> snapshot = timestamped.getEvaluationSnapshot();
+        DeviceStatusEvaluation evaluation = snapshot.get(deviceId);
+
+        assertEquals(second, evaluation.lastEvaluatedAt());
+        assertEquals(first, evaluation.statusChangedAt());
+        assertEquals(DeviceStatus.SUSPECTED_OFFLINE, evaluation.status().status());
+        assertThrows(UnsupportedOperationException.class, snapshot::clear);
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant instant;
+
+        private MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        void set(Instant instant) {
+            this.instant = instant;
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
     }
 }

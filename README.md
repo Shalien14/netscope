@@ -121,7 +121,11 @@ The health check runs once during startup; it does not add another scheduler or 
 
 Sentinel is a deterministic, rule-based diagnostic foundation in `netscope-monitoring`. It accepts an existing `NetworkHealthSnapshot`, an existing `NetworkHealthAssessment`, and/or the current `DeviceMonitoringStatus` values supplied by the caller. It analyzes those values only: Sentinel does not run probes, inspect the operating system, access SQLite, or change Feature 08 health classification.
 
-Each immutable `DiagnosticFinding` includes a stable rule-based ID, category, severity, confidence, title, explanation, timestamped supporting evidence, and a recommended next action. A `DiagnosticReport` sorts findings by severity and then category relevance. With no actionable evidence, Sentinel returns an informational insufficient-evidence finding; healthy evidence with no diagnosed issue returns an empty finding list.
+Each immutable `DiagnosticFinding` includes a stable rule-based ID, category, severity, confidence, title, explanation, supporting evidence with its original timestamp when known, and a recommended next action. A `DiagnosticReport` sorts findings by severity, confidence, category relevance, then supporting evidence count, with an ID tie-breaker. All findings remain in the report. With no actionable evidence, Sentinel returns an informational insufficient-evidence finding; healthy evidence with no diagnosed issue returns an empty finding list.
+
+`NetworkMonitoringService.getMonitoringSnapshot()` returns an immutable list containing each registered device's UUID, optional hostname, IP addresses, monitoring state, last evaluation time, and last status-change time. It waits for an in-flight cycle to finish, so registry identity and evaluator state are not returned partway through a cycle. `getStatus(UUID)` retains its previous behavior.
+
+Sentinel's default maximum evidence age is five minutes and can be changed with `SentinelConfiguration`. Evidence exactly at the age boundary is current; older or future-dated evidence is not current. Health rules use the snapshot or assessment time, quality rules also check each underlying measurement time, and device rules require a fresh last-evaluated time. Missing device timestamps are explicitly marked as unknown. Stale or untimestamped evidence is retained in a freshness finding but excluded from current-failure diagnoses. Original measurement timestamps are preserved in evidence.
 
 Supported rules:
 
@@ -136,12 +140,20 @@ Severity expresses the priority of the symptom (critical, warning, informational
 
 ```java
 var sentinel = new SentinelDiagnosticEngine();
-var report = sentinel.analyze(healthSnapshot, deviceMonitoringStatuses);
+var report = sentinel.analyze(healthSnapshot, networkMonitoringService.getMonitoringSnapshot());
 ```
+
+### Sentinel correlation
+
+- If a fresh gateway-unavailable result coincides with multiple fresh offline devices, the gateway finding becomes primary and includes the device IDs and IPs as supporting evidence. Separate device and LAN findings are suppressed for those same symptoms.
+- If the gateway is healthy while external targets and DNS are unavailable, Sentinel emits a cautious possible-upstream finding plus a separate DNS symptom. DNS is not presented as the cause of external reachability failure.
+- Elevated or poor quality is emitted as one finding backed only by matching fresh latency and/or loss measurements. Missing or stale measurements do not support the finding.
+- Multiple fresh offline devices can suggest a LAN-wide issue. That finding remains medium confidence, including when the gateway itself is healthy; it does not name a definite switch, access point, or cabling fault.
+- Direct contradictions, such as an unavailable component status paired with successful samples in that same measurement, produce a low-confidence conflict finding and suppress that component's outage diagnosis.
 
 ### Sentinel limitations
 
-Sentinel currently provides diagnostic rules and models only; it is not yet wired into the application’s startup or continuous monitoring lifecycle. Device states are in-memory and have no timestamps, so callers must supply current state. Multiple offline devices are only a possible shared LAN issue, not proof of a common cause. Upstream diagnosis inherits the platform-dependent limitations of `InetAddress.isReachable()`. Batch 2 can add report persistence and application integration without moving rules into storage or discovery.
+Sentinel currently provides diagnostic rules and models only; it is not yet wired into the application's startup or continuous monitoring lifecycle. Device status remains in memory and is not restored after restart. Untimestamped legacy status maps remain accepted for compatibility but cannot support current device-outage diagnoses. Multiple offline devices are only a possible shared LAN issue, not proof of a common cause. Upstream diagnosis inherits the platform-dependent limitations of `InetAddress.isReachable()`. Batch 3 can add application orchestration and optional diagnostic history without moving rules into storage or discovery.
 
 ### Measurement limitations
 

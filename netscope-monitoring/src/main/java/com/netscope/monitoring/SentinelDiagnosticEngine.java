@@ -3,9 +3,12 @@ package com.netscope.monitoring;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -14,21 +17,38 @@ public final class SentinelDiagnosticEngine {
 
     private static final Logger LOGGER = Logger.getLogger(SentinelDiagnosticEngine.class.getName());
     private final Clock clock;
+    private final SentinelConfiguration configuration;
     private final List<SentinelRule> rules;
 
     public SentinelDiagnosticEngine() {
-        this(Clock.systemUTC(), List.of(
+        this(Clock.systemUTC(), SentinelConfiguration.defaults());
+    }
+
+    public SentinelDiagnosticEngine(SentinelConfiguration configuration) {
+        this(Clock.systemUTC(), configuration);
+    }
+
+    public SentinelDiagnosticEngine(Clock clock, SentinelConfiguration configuration) {
+        this(clock, configuration, List.of(
                 new GatewayUnavailableRule(),
                 new UpstreamConnectivityRule(),
                 new DnsResolutionFailureRule(),
                 new NetworkQualityDegradationRule(),
                 new DeviceOfflineRule(),
                 new MultipleDevicesOfflineRule(),
+                new ConflictingEvidenceRule(),
+                new StaleEvidenceRule(),
                 new HealthAssessmentRule()));
     }
 
     SentinelDiagnosticEngine(Clock clock, List<SentinelRule> rules) {
+        this(clock, SentinelConfiguration.defaults(), rules);
+    }
+
+    SentinelDiagnosticEngine(Clock clock, SentinelConfiguration configuration,
+                             List<SentinelRule> rules) {
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.rules = List.copyOf(Objects.requireNonNull(rules, "rules"));
         if (this.rules.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("rules must not contain null");
@@ -38,22 +58,58 @@ public final class SentinelDiagnosticEngine {
     public DiagnosticReport analyze(
             NetworkHealthSnapshot snapshot,
             Map<UUID, DeviceMonitoringStatus> deviceStatuses) {
+        return analyze(snapshot, fromLegacyStatuses(deviceStatuses));
+    }
+
+    public DiagnosticReport analyze(
+            NetworkHealthSnapshot snapshot,
+            List<DeviceMonitoringSnapshot> deviceSnapshots) {
         Objects.requireNonNull(snapshot, "snapshot");
-        return analyze(new DiagnosticContext(java.util.Optional.of(snapshot), java.util.Optional.empty(),
-                deviceStatuses, clock.instant()));
+        return analyze(context(Optional.of(snapshot), Optional.empty(), deviceSnapshots));
     }
 
     public DiagnosticReport analyze(
             NetworkHealthAssessment assessment,
             Map<UUID, DeviceMonitoringStatus> deviceStatuses) {
+        return analyze(assessment, fromLegacyStatuses(deviceStatuses));
+    }
+
+    public DiagnosticReport analyze(
+            NetworkHealthAssessment assessment,
+            List<DeviceMonitoringSnapshot> deviceSnapshots) {
         Objects.requireNonNull(assessment, "assessment");
-        return analyze(new DiagnosticContext(java.util.Optional.empty(), java.util.Optional.of(assessment),
-                deviceStatuses, clock.instant()));
+        return analyze(context(Optional.empty(), Optional.of(assessment), deviceSnapshots));
     }
 
     public DiagnosticReport analyzeDevices(Map<UUID, DeviceMonitoringStatus> deviceStatuses) {
-        return analyze(new DiagnosticContext(java.util.Optional.empty(), java.util.Optional.empty(),
-                deviceStatuses, clock.instant()));
+        return analyzeDevices(fromLegacyStatuses(deviceStatuses));
+    }
+
+    public DiagnosticReport analyzeDevices(List<DeviceMonitoringSnapshot> deviceSnapshots) {
+        return analyze(context(Optional.empty(), Optional.empty(), deviceSnapshots));
+    }
+
+    private DiagnosticContext context(Optional<NetworkHealthSnapshot> snapshot,
+                                      Optional<NetworkHealthAssessment> assessment,
+                                      List<DeviceMonitoringSnapshot> deviceSnapshots) {
+        Objects.requireNonNull(deviceSnapshots, "deviceSnapshots");
+        Map<UUID, DeviceMonitoringSnapshot> keyed = new HashMap<>();
+        for (DeviceMonitoringSnapshot device : deviceSnapshots) {
+            Objects.requireNonNull(device, "deviceSnapshot");
+            if (keyed.putIfAbsent(device.deviceId(), device) != null) {
+                throw new IllegalArgumentException("device snapshot ids must be unique");
+            }
+        }
+        return new DiagnosticContext(snapshot, assessment, keyed, clock.instant(), configuration);
+    }
+
+    private List<DeviceMonitoringSnapshot> fromLegacyStatuses(
+            Map<UUID, DeviceMonitoringStatus> deviceStatuses) {
+        Objects.requireNonNull(deviceStatuses, "deviceStatuses");
+        return deviceStatuses.entrySet().stream().map(entry -> new DeviceMonitoringSnapshot(
+                Objects.requireNonNull(entry.getKey(), "deviceId"), Optional.empty(), Set.of(),
+                Objects.requireNonNull(entry.getValue(), "deviceStatus"), Optional.empty(), Optional.empty()))
+                .toList();
     }
 
     private DiagnosticReport analyze(DiagnosticContext context) {
@@ -61,7 +117,10 @@ public final class SentinelDiagnosticEngine {
         for (SentinelRule rule : rules) findings.addAll(rule.evaluate(context));
         findings.sort(Comparator
                 .comparingInt((DiagnosticFinding finding) -> severityRank(finding.severity()))
+                .thenComparingInt(finding -> confidenceRank(finding.confidence()))
                 .thenComparingInt(finding -> categoryRank(finding.category()))
+                .thenComparing(Comparator.comparingInt(
+                        (DiagnosticFinding finding) -> finding.supportingEvidence().size()).reversed())
                 .thenComparing(DiagnosticFinding::id));
 
         if (findings.isEmpty() && !hasMeaningfulEvidence(context)) {
@@ -82,7 +141,7 @@ public final class SentinelDiagnosticEngine {
     }
 
     private boolean hasMeaningfulEvidence(DiagnosticContext context) {
-        if (context.snapshot().isPresent()) {
+        if (context.snapshot().isPresent() && context.hasFreshSnapshot()) {
             NetworkHealthSnapshot snapshot = context.snapshot().orElseThrow();
             return snapshot.gatewayStatus() != HealthStatus.UNKNOWN
                     || snapshot.internetStatus() != HealthStatus.UNKNOWN
@@ -94,11 +153,11 @@ public final class SentinelDiagnosticEngine {
                     || snapshot.gatewayPacketLoss().isPresent()
                     || snapshot.internetPacketLoss().isPresent();
         }
-        if (context.assessment().isPresent()) {
+        if (context.assessment().isPresent() && context.hasFreshAssessment()) {
             return context.assessment().orElseThrow().status() != HealthStatus.UNKNOWN;
         }
-        return context.deviceStatuses().values().stream()
-                .anyMatch(value -> value.status() != DeviceStatus.UNKNOWN);
+        return context.currentDeviceSnapshots().stream()
+                .anyMatch(value -> value.status().status() != DeviceStatus.UNKNOWN);
     }
 
     private String summarize(List<DiagnosticFinding> findings) {
@@ -115,6 +174,14 @@ public final class SentinelDiagnosticEngine {
             case CRITICAL -> 0;
             case WARNING -> 1;
             case INFO -> 2;
+        };
+    }
+
+    private int confidenceRank(DiagnosticConfidence confidence) {
+        return switch (confidence) {
+            case HIGH -> 0;
+            case MEDIUM -> 1;
+            case LOW -> 2;
         };
     }
 

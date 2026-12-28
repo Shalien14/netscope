@@ -7,7 +7,7 @@ import java.util.List;
 final class HealthAssessmentRule implements SentinelRule {
     @Override
     public List<DiagnosticFinding> evaluate(DiagnosticContext context) {
-        if (context.assessment().isEmpty()) return List.of();
+        if (!context.hasFreshAssessment()) return List.of();
         NetworkHealthAssessment assessment = context.assessment().orElseThrow();
         if (assessment.status() == HealthStatus.HEALTHY
                 || assessment.status() == HealthStatus.UNKNOWN) return List.of();

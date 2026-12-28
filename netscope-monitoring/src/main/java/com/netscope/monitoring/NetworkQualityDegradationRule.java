@@ -6,16 +6,16 @@ import java.util.List;
 final class NetworkQualityDegradationRule implements SentinelRule {
     @Override
     public List<DiagnosticFinding> evaluate(DiagnosticContext context) {
-        if (context.snapshot().isEmpty()) return List.of();
+        if (!context.hasFreshSnapshot()) return List.of();
         NetworkHealthSnapshot snapshot = context.snapshot().orElseThrow();
         NetworkQuality quality = snapshot.networkQuality().quality();
         if (quality != NetworkQuality.ELEVATED && quality != NetworkQuality.POOR) return List.of();
 
         List<DiagnosticEvidence> evidence = new ArrayList<>();
-        addLatencyEvidence(evidence, snapshot, snapshot.gatewayLatency(), "gateway", "Gateway latency");
-        addLatencyEvidence(evidence, snapshot, snapshot.internetLatency(), "internet", "Internet latency");
-        addLossEvidence(evidence, snapshot, snapshot.gatewayPacketLoss(), "gateway", "Gateway reachability");
-        addLossEvidence(evidence, snapshot, snapshot.internetPacketLoss(), "internet", "Internet reachability");
+        addLatencyEvidence(evidence, context, snapshot, snapshot.gatewayLatency(), "gateway", "Gateway latency");
+        addLatencyEvidence(evidence, context, snapshot, snapshot.internetLatency(), "internet", "Internet latency");
+        addLossEvidence(evidence, context, snapshot, snapshot.gatewayPacketLoss(), "gateway", "Gateway reachability");
+        addLossEvidence(evidence, context, snapshot, snapshot.internetPacketLoss(), "internet", "Internet reachability");
         if (evidence.isEmpty()) return List.of();
 
         DiagnosticConfidence confidence = evidence.size() > 1
@@ -34,12 +34,13 @@ final class NetworkQualityDegradationRule implements SentinelRule {
 
     private void addLatencyEvidence(
             List<DiagnosticEvidence> evidence,
+            DiagnosticContext context,
             NetworkHealthSnapshot snapshot,
             java.util.Optional<LatencyMeasurement> optional,
             String findingPrefix,
             String source) {
         if (!supportsDegradation(snapshot, findingPrefix, "latency")) return;
-        optional.filter(value -> value.sampleCount() >= 2).ifPresent(value -> evidence.add(
+        optional.filter(value -> value.sampleCount() >= 2 && context.isFresh(value.measuredAt())).ifPresent(value -> evidence.add(
                 DiagnosticFindingFactory.evidenceAt(value.measuredAt(), source,
                         String.format("min=%.2f ms, avg=%.2f ms, max=%.2f ms, samples=%d",
                                 value.minimumMillis(), value.averageMillis(),
@@ -48,12 +49,13 @@ final class NetworkQualityDegradationRule implements SentinelRule {
 
     private void addLossEvidence(
             List<DiagnosticEvidence> evidence,
+            DiagnosticContext context,
             NetworkHealthSnapshot snapshot,
             java.util.Optional<PacketLossMeasurement> optional,
             String findingPrefix,
             String source) {
         if (!supportsDegradation(snapshot, findingPrefix, "packet loss")) return;
-        optional.filter(value -> value.totalProbes() >= 2).ifPresent(value -> evidence.add(
+        optional.filter(value -> value.totalProbes() >= 2 && context.isFresh(value.measuredAt())).ifPresent(value -> evidence.add(
                 DiagnosticFindingFactory.evidenceAt(value.measuredAt(), source,
                         String.format("packet loss=%.2f%% (%d/%d failed)", value.lossPercentage(),
                                 value.failedProbes(), value.totalProbes()))));

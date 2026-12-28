@@ -4,6 +4,7 @@ import com.netscope.core.discovery.DeviceRegistry;
 import com.netscope.core.model.DeviceRecord;
 
 import java.util.List;
+import java.time.Clock;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,11 +27,19 @@ public final class NetworkMonitoringService implements AutoCloseable {
             DeviceRegistry deviceRegistry,
             DeviceProbe deviceProbe,
             MonitoringConfiguration configuration) {
+        this(deviceRegistry, deviceProbe, configuration, Clock.systemUTC());
+    }
+
+    NetworkMonitoringService(
+            DeviceRegistry deviceRegistry,
+            DeviceProbe deviceProbe,
+            MonitoringConfiguration configuration,
+            Clock clock) {
         this.deviceRegistry = Objects.requireNonNull(deviceRegistry, "deviceRegistry");
         this.deviceProbe = Objects.requireNonNull(deviceProbe, "deviceProbe");
         Objects.requireNonNull(configuration, "configuration");
         this.statusEvaluator = new DeviceStatusEvaluator(
-                configuration.consecutiveFailureThreshold());
+                configuration.consecutiveFailureThreshold(), clock);
         this.scheduler = new MonitoringScheduler(
                 this::runMonitoringCycle, configuration.interval());
     }
@@ -96,6 +105,28 @@ public final class NetworkMonitoringService implements AutoCloseable {
 
     public DeviceMonitoringStatus getStatus(UUID deviceId) {
         return statusEvaluator.getStatus(deviceId);
+    }
+
+    /**
+     * Captures registry identity and current status evaluations under the same service lock used
+     * by monitoring cycles. Returned records and collections are immutable snapshots.
+     */
+    public synchronized List<DeviceMonitoringSnapshot> getMonitoringSnapshot() {
+        List<DeviceRecord> devices = deviceRegistry.getAllDevices();
+        var evaluations = statusEvaluator.getEvaluationSnapshot();
+        List<DeviceMonitoringSnapshot> snapshot = new java.util.ArrayList<>(devices.size());
+        for (DeviceRecord device : devices) {
+            DeviceStatusEvaluation evaluation = evaluations.get(device.id());
+            DeviceMonitoringStatus status = evaluation == null
+                    ? new DeviceMonitoringStatus(DeviceStatus.UNKNOWN, 0)
+                    : evaluation.status();
+            snapshot.add(new DeviceMonitoringSnapshot(
+                    device.id(), java.util.Optional.ofNullable(device.hostname()),
+                    device.ipAddresses(), status,
+                    java.util.Optional.ofNullable(evaluation == null ? null : evaluation.lastEvaluatedAt()),
+                    java.util.Optional.ofNullable(evaluation == null ? null : evaluation.statusChangedAt())));
+        }
+        return List.copyOf(snapshot);
     }
 
     @Override

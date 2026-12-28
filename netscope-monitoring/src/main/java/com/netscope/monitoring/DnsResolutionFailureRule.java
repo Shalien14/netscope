@@ -6,11 +6,12 @@ import java.util.List;
 final class DnsResolutionFailureRule implements SentinelRule {
     @Override
     public List<DiagnosticFinding> evaluate(DiagnosticContext context) {
-        if (context.snapshot().isEmpty()) return List.of();
+        if (!context.hasFreshSnapshot() || context.hasConflict("dns")) return List.of();
         NetworkHealthSnapshot snapshot = context.snapshot().orElseThrow();
         if (snapshot.dnsStatus() != HealthStatus.UNAVAILABLE
                 || snapshot.dnsMeasurement().isEmpty()) return List.of();
         DnsHealthMeasurement dns = snapshot.dnsMeasurement().orElseThrow();
+        if (!context.isFresh(dns.measuredAt())) return List.of();
         List<DiagnosticEvidence> evidence = new ArrayList<>();
         evidence.add(DiagnosticFindingFactory.evidenceAt(dns.measuredAt(), "DNS health measurement",
                 "status=UNAVAILABLE, " + dns.failedQueries() + "/" + dns.totalQueries()

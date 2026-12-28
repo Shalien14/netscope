@@ -6,7 +6,7 @@ import java.util.List;
 final class UpstreamConnectivityRule implements SentinelRule {
     @Override
     public List<DiagnosticFinding> evaluate(DiagnosticContext context) {
-        if (context.snapshot().isEmpty()) return List.of();
+        if (!context.hasFreshSnapshot() || context.hasConflict("internet")) return List.of();
         NetworkHealthSnapshot snapshot = context.snapshot().orElseThrow();
         if (snapshot.gatewayStatus() != HealthStatus.HEALTHY
                 || snapshot.internetStatus() != HealthStatus.UNAVAILABLE) return List.of();
@@ -15,7 +15,7 @@ final class UpstreamConnectivityRule implements SentinelRule {
                 "Network health snapshot", "gatewayStatus=HEALTHY"));
         evidence.add(DiagnosticFindingFactory.evidenceAt(snapshot.measuredAt(),
                 "Network health snapshot", "internetStatus=UNAVAILABLE"));
-        snapshot.internetPacketLoss().ifPresent(value -> evidence.add(
+        snapshot.internetPacketLoss().filter(value -> context.isFresh(value.measuredAt())).ifPresent(value -> evidence.add(
                 DiagnosticFindingFactory.evidenceAt(value.measuredAt(), "Internet reachability measurement",
                         value.failedProbes() + "/" + value.totalProbes() + " probes failed")));
         return List.of(DiagnosticFindingFactory.finding(
