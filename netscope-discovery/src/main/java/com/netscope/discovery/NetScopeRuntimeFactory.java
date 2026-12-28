@@ -1,0 +1,193 @@
+package com.netscope.discovery;
+
+import com.netscope.core.discovery.ActiveHostScanner;
+import com.netscope.core.discovery.DeviceDiscovery;
+import com.netscope.core.discovery.DeviceRegistry;
+import com.netscope.core.discovery.GatewayResolver;
+import com.netscope.core.discovery.SubnetResolver;
+import com.netscope.core.model.Device;
+import com.netscope.core.model.DeviceRecord;
+import com.netscope.core.model.GatewayInfo;
+import com.netscope.core.model.HostProbeResult;
+import com.netscope.core.model.LocalSubnet;
+import com.netscope.core.model.NetworkInterfaceInfo;
+import com.netscope.monitoring.DiagnosticHistoryRepository;
+import com.netscope.monitoring.MonitoringConfiguration;
+import com.netscope.monitoring.NetworkHealthConfiguration;
+import com.netscope.monitoring.NetworkHealthReport;
+import com.netscope.monitoring.NetworkHealthService;
+import com.netscope.monitoring.NetworkMonitoringService;
+import com.netscope.monitoring.NetworkQualityAnalyzer;
+import com.netscope.monitoring.SentinelDiagnosticEngine;
+import com.netscope.monitoring.SentinelDiagnosticRunner;
+import com.netscope.monitoring.SentinelExecutionResult;
+import com.netscope.monitoring.SentinelRuntimeConfiguration;
+import com.netscope.monitoring.StoredDiagnosticReport;
+import com.netscope.storage.DatabaseInitializer;
+import com.netscope.storage.SqliteDeviceRegistry;
+import com.netscope.storage.SqliteDiagnosticHistoryRepository;
+import com.netscope.storage.SqliteNetworkHealthHistoryRepository;
+
+import java.io.IOException;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/** Creates the shared NetScope service graph once for a process. */
+public final class NetScopeRuntimeFactory {
+    private static final Logger LOGGER = Logger.getLogger(NetScopeRuntimeFactory.class.getName());
+
+    private NetScopeRuntimeFactory() {}
+
+    public static NetScopeRuntime start() throws IOException, SQLException {
+        return start(ignored -> { });
+    }
+
+    /** The observer is called once with the first completed Sentinel result when Sentinel is enabled. */
+    public static NetScopeRuntime start(Consumer<SentinelExecutionResult> diagnosticObserver)
+            throws IOException, SQLException {
+        Objects.requireNonNull(diagnosticObserver, "diagnosticObserver");
+        Instant startedAt = Instant.now();
+
+        List<NetworkInterfaceInfo> interfaces;
+        try {
+            interfaces = List.copyOf(new NetworkInterfaceScanner().discoverInterfaces());
+        } catch (RuntimeException exception) {
+            LOGGER.log(Level.WARNING, "Network interface discovery failed", exception);
+            interfaces = List.of();
+        }
+
+        GatewayResolver gatewayResolver = new SystemGatewayResolver();
+        Optional<GatewayInfo> gateway;
+        try {
+            gateway = gatewayResolver.detectDefaultGateway();
+        } catch (IOException | RuntimeException exception) {
+            LOGGER.log(Level.WARNING, "Gateway detection failed", exception);
+            gateway = Optional.empty();
+        }
+
+        DatabaseInitializer databaseInitializer = new DatabaseInitializer();
+        DeviceRegistry deviceRegistry = new SqliteDeviceRegistry(databaseInitializer);
+        SqliteNetworkHealthHistoryRepository healthHistory =
+                new SqliteNetworkHealthHistoryRepository(databaseInitializer);
+        DiagnosticHistoryRepository diagnosticHistory =
+                new SqliteDiagnosticHistoryRepository(databaseInitializer);
+        DeviceIntelligenceService intelligenceService = new DeviceIntelligenceService(deviceRegistry);
+
+        List<Device> arpDevices = new ArrayList<>();
+        try {
+            DeviceDiscovery discovery = new ArpDeviceDiscovery();
+            arpDevices = List.copyOf(discovery.discoverDevices());
+            intelligenceService.processArpResults(arpDevices);
+        } catch (Exception exception) {
+            LOGGER.log(Level.WARNING, "ARP device discovery failed", exception);
+        }
+
+        Optional<LocalSubnet> subnet = Optional.empty();
+        List<HostProbeResult> responsiveHosts = List.of();
+        if (gateway.isPresent()) {
+            try {
+                SubnetResolver subnetResolver = new SystemSubnetResolver();
+                subnet = subnetResolver.resolveSubnet(gateway.orElseThrow().interfaceName());
+                if (subnet.isPresent()) {
+                    ActiveHostScanner activeHostScanner = new InetReachabilityScanner();
+                    responsiveHosts = List.copyOf(activeHostScanner.scan(subnet.orElseThrow()));
+                    intelligenceService.processActiveScanResults(responsiveHosts);
+                }
+            } catch (Exception exception) {
+                LOGGER.log(Level.WARNING, "Active subnet scan failed", exception);
+            }
+        }
+
+        NetworkHealthConfiguration healthConfiguration =
+                NetworkHealthConfiguration.fromSystemProperties();
+        NetworkHealthReport healthReport;
+        try (InetDnsHealthProbe dnsProbe = new InetDnsHealthProbe(healthConfiguration)) {
+            NetworkHealthService healthService = new NetworkHealthService(
+                    new InetLocalNetworkHealthProbe(new SystemGatewayResolver(), healthConfiguration),
+                    new InetInternetHealthProbe(healthConfiguration), dnsProbe,
+                    new NetworkQualityAnalyzer(healthConfiguration.qualityThresholds()));
+            healthReport = healthService.checkHealthReport();
+        }
+        Long persistedHealthId = null;
+        try {
+            persistedHealthId = healthHistory.save(healthReport.snapshot(), healthReport.assessment());
+        } catch (RuntimeException exception) {
+            LOGGER.log(Level.WARNING, "Network health snapshot persistence failed", exception);
+        }
+
+        SentinelRuntimeConfiguration sentinelConfiguration =
+                SentinelRuntimeConfiguration.fromSystemProperties();
+        Optional<StoredDiagnosticReport> previousDiagnostic = Optional.empty();
+        if (sentinelConfiguration.enabled()) {
+            try {
+                previousDiagnostic = diagnosticHistory.findLatest();
+            } catch (RuntimeException exception) {
+                LOGGER.log(Level.WARNING, "Previous Sentinel report could not be loaded", exception);
+            }
+        }
+
+        MonitoringConfiguration monitoringConfiguration = MonitoringConfiguration.fromSystemProperties();
+        NetworkMonitoringService monitoringService = new NetworkMonitoringService(
+                deviceRegistry, new InetDeviceProbe(), monitoringConfiguration);
+        if (sentinelConfiguration.enabled()) {
+            SentinelDiagnosticRunner sentinelRunner = new SentinelDiagnosticRunner(
+                    new SentinelDiagnosticEngine(sentinelConfiguration.diagnosticConfiguration()),
+                    diagnosticHistory);
+            monitoringService.start(() -> {
+                SentinelExecutionResult result = sentinelRunner.run(
+                        healthReport.snapshot(), monitoringService.getMonitoringSnapshot());
+                try {
+                    diagnosticObserver.accept(result);
+                } catch (RuntimeException exception) {
+                    LOGGER.log(Level.WARNING, "Sentinel diagnostic observer failed", exception);
+                }
+            });
+        } else {
+            monitoringService.start();
+        }
+
+        LOGGER.info("NetScope runtime started: devices=" + deviceRegistry.getAllDevices().size()
+                + ", healthSnapshotId=" + (persistedHealthId == null ? "not persisted" : persistedHealthId));
+        return new RuntimeImpl(startedAt, interfaces, gateway, subnet, arpDevices, responsiveHosts,
+                deviceRegistry, monitoringService, Optional.of(healthReport),
+                persistedHealthId == null ? OptionalLong.empty() : OptionalLong.of(persistedHealthId),
+                previousDiagnostic,
+                sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds());
+    }
+
+    private record RuntimeImpl(
+            Instant startedAt,
+            List<NetworkInterfaceInfo> networkInterfaces,
+            Optional<GatewayInfo> gateway,
+            Optional<LocalSubnet> subnet,
+            List<Device> arpDevices,
+            List<HostProbeResult> responsiveHosts,
+            DeviceRegistry deviceRegistry,
+            NetworkMonitoringService monitoringService,
+            Optional<NetworkHealthReport> initialHealthReport,
+            OptionalLong initialHealthSnapshotId,
+            Optional<StoredDiagnosticReport> previousDiagnosticReport,
+            boolean sentinelEnabled,
+            long monitoringIntervalSeconds
+    ) implements NetScopeRuntime {
+        private RuntimeImpl {
+            networkInterfaces = List.copyOf(networkInterfaces);
+            arpDevices = List.copyOf(arpDevices);
+            responsiveHosts = List.copyOf(responsiveHosts);
+        }
+
+        @Override public List<DeviceRecord> devices() { return List.copyOf(deviceRegistry.getAllDevices()); }
+        @Override public List<com.netscope.monitoring.DeviceMonitoringSnapshot> monitoringSnapshot() {
+            return monitoringService.getMonitoringSnapshot();
+        }
+        @Override public void close() { monitoringService.close(); }
+    }
+}

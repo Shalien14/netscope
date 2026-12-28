@@ -168,6 +168,51 @@ For example, `mvn -Dnetscope.sentinel.enabled=false -pl netscope-discovery exec:
 
 Untimestamped legacy status maps remain accepted for compatibility but cannot support current device-outage diagnoses. Multiple offline devices are only a possible shared LAN issue, not proof of a common cause. Upstream diagnosis inherits the platform-dependent limitations of `InetAddress.isReachable()`.
 
+## REST API foundation
+
+Feature 10 Batch 1 adds the `netscope-api` module using Spring Boot 3.5.16 and Java 21. The API and console entry point use the same `NetScopeRuntimeFactory`, which creates one database/registry graph and one `NetworkMonitoringService`. Spring owns that runtime as a singleton and closes it during application shutdown. The HTTP layer does not create probes, schedulers, repositories, or discovery services.
+
+Network interfaces, the default gateway, and the selected subnet are discovered once during startup and then served from the runtime snapshot. Device responses combine the existing registry records with `NetworkMonitoringService.getMonitoringSnapshot()`. Empty device lists return `200 []`; absent optional values are omitted from JSON. Timestamps are ISO-8601 strings. API errors use `{ "code", "message", "timestamp" }` and do not return exception details.
+
+The server binds to `127.0.0.1:8080` by default. Start the API after building the reactor:
+
+```sh
+mvn clean install
+mvn -pl netscope-api spring-boot:run
+```
+
+Available read-only endpoints:
+
+| Method | Path | Result |
+| --- | --- | --- |
+| `GET` | `/api/v1/system` | Application name, optional packaged version, status, startup time, and server time. |
+| `GET` | `/api/v1/network/interfaces` | Cached interface details from startup discovery. |
+| `GET` | `/api/v1/network/gateway` | Cached gateway details and an availability flag. |
+| `GET` | `/api/v1/network/subnet` | Cached subnet details and an availability flag. |
+| `GET` | `/api/v1/devices` | Persisted device identity plus current monitoring status and evaluation time. |
+
+Example:
+
+```sh
+curl http://127.0.0.1:8080/api/v1/devices
+```
+
+`GET /api/v1/system` returns a response shaped like:
+
+```json
+{
+  "applicationName": "NetScope",
+  "version": "0.1.0-SNAPSHOT",
+  "apiStatus": "UP",
+  "startedAt": "2026-12-01T10:15:30Z",
+  "serverTime": "2026-12-01T10:15:31Z"
+}
+```
+
+The `version` field is omitted when package version metadata is not available.
+
+The initial discovery, active scan, health assessment, and first monitoring cycle complete as the runtime starts, before HTTP requests are served. Device monitoring remains on its existing 30-second schedule. This batch is read-only and has no authentication; keep the listener on localhost. A later batch can add authentication before any broader network binding.
+
 ### Measurement limitations
 
 Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run once at startup; there is no separate health scheduler. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
