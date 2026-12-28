@@ -117,7 +117,7 @@ mvn -Dnetscope.health.gateway.timeout-ms=750 \
 
 The health check runs once during startup; it does not add another scheduler or alter the existing 30-second device-monitoring interval.
 
-## Sentinel Diagnostic Engine
+## Sentinel Diagnostic Engine and History
 
 Sentinel is a deterministic, rule-based diagnostic foundation in `netscope-monitoring`. It accepts an existing `NetworkHealthSnapshot`, an existing `NetworkHealthAssessment`, and/or the current `DeviceMonitoringStatus` values supplied by the caller. It analyzes those values only: Sentinel does not run probes, inspect the operating system, access SQLite, or change Feature 08 health classification.
 
@@ -153,7 +153,20 @@ var report = sentinel.analyze(healthSnapshot, networkMonitoringService.getMonito
 
 ### Sentinel limitations
 
-Sentinel currently provides diagnostic rules and models only; it is not yet wired into the application's startup or continuous monitoring lifecycle. Device status remains in memory and is not restored after restart. Untimestamped legacy status maps remain accepted for compatibility but cannot support current device-outage diagnoses. Multiple offline devices are only a possible shared LAN issue, not proof of a common cause. Upstream diagnosis inherits the platform-dependent limitations of `InetAddress.isReachable()`. Batch 3 can add application orchestration and optional diagnostic history without moving rules into storage or discovery.
+NetScope runs Sentinel once after the first completed monitoring cycle, when device statuses have timestamps. The initial health snapshot is combined with `NetworkMonitoringService.getMonitoringSnapshot()`. This uses the existing monitoring scheduler, so diagnostics cannot overlap and no second scheduler is introduced. The report is printed once per application run and appended to diagnostic history. A later application run loads and prints the prior report summary before saving its new report. A Sentinel analysis or persistence failure is logged and does not stop device monitoring. Device status remains in memory and is reevaluated after restart.
+
+`DiagnosticHistoryRepository` defines the storage-independent history API (`save`, `findLatest`, `findRecent`, and `findById`). `SqliteDiagnosticHistoryRepository` in `netscope-storage` stores reports, findings, and evidence in `diagnostic_reports`, `diagnostic_findings`, and `diagnostic_evidence`. Parent and child rows are saved in one transaction. Timestamps retain nanosecond precision; optional evidence timestamps remain absent when unavailable. Reads order reports newest first and preserve finding/evidence order. The schema is additive and uses the existing `CREATE TABLE IF NOT EXISTS` initialization strategy; it does not reset or rewrite device or health history.
+
+Sentinel runs once after the first device-monitoring cycle, so there is no diagnostic interval setting. Defaults enable Sentinel and set maximum evidence age to five minutes. Override these values with Java system properties:
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `netscope.sentinel.enabled` | `true` | Set to `false` to skip Sentinel analysis and diagnostic history reads/writes. |
+| `netscope.sentinel.max-evidence-age-seconds` | `300` | Positive maximum age for evidence used in current diagnoses. |
+
+For example, `mvn -Dnetscope.sentinel.enabled=false -pl netscope-discovery exec:java` disables Sentinel while leaving discovery, health checks, and device monitoring enabled. The existing shutdown hook closes the scheduler gracefully.
+
+Untimestamped legacy status maps remain accepted for compatibility but cannot support current device-outage diagnoses. Multiple offline devices are only a possible shared LAN issue, not proof of a common cause. Upstream diagnosis inherits the platform-dependent limitations of `InetAddress.isReachable()`.
 
 ### Measurement limitations
 

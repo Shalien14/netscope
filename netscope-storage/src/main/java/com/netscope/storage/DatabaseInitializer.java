@@ -56,6 +56,28 @@ public final class DatabaseInitializer {
                     "snapshot_id INTEGER NOT NULL, item_type TEXT NOT NULL, ordinal INTEGER NOT NULL, item_text TEXT NOT NULL, " +
                     "PRIMARY KEY (snapshot_id, item_type, ordinal), " +
                     "FOREIGN KEY (snapshot_id) REFERENCES network_health_snapshots(id) ON DELETE CASCADE" +
+                    ")",
+            "CREATE TABLE IF NOT EXISTS diagnostic_reports (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, summary TEXT NOT NULL, generated_at TEXT NOT NULL, " +
+                    "generated_epoch_second INTEGER NOT NULL, generated_nano INTEGER NOT NULL" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_diagnostic_reports_generated " +
+                    "ON diagnostic_reports(generated_epoch_second DESC, generated_nano DESC, id DESC)",
+            "CREATE TABLE IF NOT EXISTS diagnostic_findings (" +
+                    "report_id INTEGER NOT NULL, ordinal INTEGER NOT NULL, finding_id TEXT NOT NULL, " +
+                    "category TEXT NOT NULL, severity TEXT NOT NULL, confidence TEXT NOT NULL, " +
+                    "title TEXT NOT NULL, explanation TEXT NOT NULL, recommended_next_action TEXT NOT NULL, " +
+                    "detected_at TEXT NOT NULL, detected_epoch_second INTEGER NOT NULL, detected_nano INTEGER NOT NULL, " +
+                    "PRIMARY KEY (report_id, ordinal), UNIQUE (report_id, finding_id), " +
+                    "FOREIGN KEY (report_id) REFERENCES diagnostic_reports(id) ON DELETE CASCADE" +
+                    ")",
+            "CREATE TABLE IF NOT EXISTS diagnostic_evidence (" +
+                    "report_id INTEGER NOT NULL, finding_ordinal INTEGER NOT NULL, ordinal INTEGER NOT NULL, " +
+                    "source TEXT NOT NULL, observation TEXT NOT NULL, observed_at TEXT, " +
+                    "observed_epoch_second INTEGER, observed_nano INTEGER, " +
+                    "PRIMARY KEY (report_id, finding_ordinal, ordinal), " +
+                    "FOREIGN KEY (report_id, finding_ordinal) " +
+                    "REFERENCES diagnostic_findings(report_id, ordinal) ON DELETE CASCADE" +
                     ")"
     );
 

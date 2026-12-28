@@ -63,6 +63,41 @@ class NetworkMonitoringServiceTest {
     }
 
     @Test
+    void firstCycleCallbackRunsOnceAndItsFailureDoesNotStopMonitoring() throws Exception {
+        AtomicInteger registryReads = new AtomicInteger();
+        AtomicInteger callbackCalls = new AtomicInteger();
+        CountDownLatch twoCycles = new CountDownLatch(2);
+        DeviceRegistry registry = new DeviceRegistry() {
+            @Override
+            public DeviceRecord register(DeviceObservation observation) {
+                throw new UnsupportedOperationException("Not used in this test");
+            }
+
+            @Override
+            public List<DeviceRecord> getAllDevices() {
+                registryReads.incrementAndGet();
+                twoCycles.countDown();
+                return List.of();
+            }
+        };
+        NetworkMonitoringService service = new NetworkMonitoringService(
+                registry, ignored -> true,
+                new MonitoringConfiguration(Duration.ofMillis(20), 3));
+        service.start(() -> {
+            callbackCalls.incrementAndGet();
+            throw new IllegalStateException("diagnostics unavailable");
+        });
+
+        try {
+            assertTrue(twoCycles.await(1, TimeUnit.SECONDS));
+            assertTrue(registryReads.get() >= 2);
+            assertEquals(1, callbackCalls.get());
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
     void logsCycleMetricsAndOnlyStatusTransitions() {
         UUID deviceId = UUID.randomUUID();
         DeviceRecord device = new DeviceRecord(deviceId, null, null, "en0",

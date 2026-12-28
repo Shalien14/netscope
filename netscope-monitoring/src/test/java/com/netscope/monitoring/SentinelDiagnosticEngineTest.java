@@ -344,6 +344,21 @@ class SentinelDiagnosticEngineTest {
     }
 
     @Test
+    void freshUnknownHealthDoesNotHideCurrentDeviceEvidence() {
+        NetworkHealthSnapshot unknownHealth = new NetworkHealthSnapshot(
+                HealthStatus.UNKNOWN, HealthStatus.UNKNOWN, Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(),
+                NetworkQualityAssessment.unknown(), AT);
+        DeviceMonitoringSnapshot online = device(UUID.randomUUID(), DeviceStatus.ONLINE,
+                0, AT, Set.of("192.0.2.22"));
+
+        DiagnosticReport report = engine.analyze(unknownHealth, List.of(online));
+
+        assertTrue(report.findings().isEmpty());
+        assertTrue(report.summary().contains("No supported diagnostic issue"));
+    }
+
+    @Test
     void multipleRulesCanReportAtOnceAndSortBySeverityThenRelevance() {
         UUID first = UUID.fromString("00000000-0000-0000-0000-000000000001");
         UUID second = UUID.fromString("00000000-0000-0000-0000-000000000002");

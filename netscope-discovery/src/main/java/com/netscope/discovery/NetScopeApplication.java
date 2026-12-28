@@ -17,9 +17,18 @@ import com.netscope.monitoring.NetworkHealthReport;
 import com.netscope.monitoring.NetworkHealthService;
 import com.netscope.monitoring.NetworkQualityAnalyzer;
 import com.netscope.monitoring.NetworkMonitoringService;
+import com.netscope.monitoring.DiagnosticHistoryRepository;
+import com.netscope.monitoring.DiagnosticFinding;
+import com.netscope.monitoring.DiagnosticReport;
+import com.netscope.monitoring.SentinelDiagnosticEngine;
+import com.netscope.monitoring.SentinelDiagnosticRunner;
+import com.netscope.monitoring.SentinelExecutionResult;
+import com.netscope.monitoring.SentinelRuntimeConfiguration;
+import com.netscope.monitoring.StoredDiagnosticReport;
 import com.netscope.storage.SqliteDeviceRegistry;
 import com.netscope.storage.DatabaseInitializer;
 import com.netscope.storage.SqliteNetworkHealthHistoryRepository;
+import com.netscope.storage.SqliteDiagnosticHistoryRepository;
 
 
 import java.io.IOException;
@@ -102,10 +111,12 @@ public class NetScopeApplication {
         System.out.println("-----------------------------------------");
         DeviceRegistry deviceRegistry;
         SqliteNetworkHealthHistoryRepository healthHistory;
+        DiagnosticHistoryRepository diagnosticHistory;
         DatabaseInitializer databaseInitializer = new DatabaseInitializer();
         try {
             deviceRegistry = new SqliteDeviceRegistry(databaseInitializer);
             healthHistory = new SqliteNetworkHealthHistoryRepository(databaseInitializer);
+            diagnosticHistory = new SqliteDiagnosticHistoryRepository(databaseInitializer);
         } catch (IOException | SQLException e) {
             System.err.println("Device database initialization failed: " + e.getMessage());
             return;
@@ -317,6 +328,20 @@ public class NetScopeApplication {
         }
         printNetworkHealth(healthReport, persistedHealthId);
 
+        SentinelRuntimeConfiguration sentinelConfiguration =
+                SentinelRuntimeConfiguration.fromSystemProperties();
+        if (sentinelConfiguration.enabled()) {
+            try {
+                diagnosticHistory.findLatest().ifPresent(NetScopeApplication::printPreviousDiagnosticSummary);
+            } catch (RuntimeException exception) {
+                System.err.println("Previous Sentinel report could not be loaded: "
+                        + exception.getMessage());
+            }
+        } else {
+            System.out.println("Sentinel diagnostics are disabled (" +
+                    SentinelRuntimeConfiguration.ENABLED_PROPERTY + "=false).");
+        }
+
         MonitoringConfiguration monitoringConfiguration =
                 MonitoringConfiguration.fromSystemProperties();
         NetworkMonitoringService monitoringService = new NetworkMonitoringService(
@@ -325,11 +350,62 @@ public class NetScopeApplication {
                 monitoringConfiguration);
         Runtime.getRuntime().addShutdownHook(new Thread(
                 monitoringService::close, "netscope-monitoring-shutdown"));
-        monitoringService.start();
+        if (sentinelConfiguration.enabled()) {
+            SentinelDiagnosticRunner sentinelRunner = new SentinelDiagnosticRunner(
+                    new SentinelDiagnosticEngine(sentinelConfiguration.diagnosticConfiguration()),
+                    diagnosticHistory);
+            monitoringService.start(() -> {
+                SentinelExecutionResult result = sentinelRunner.run(
+                        healthReport.snapshot(), monitoringService.getMonitoringSnapshot());
+                result.report().ifPresent(report -> printDiagnosticReport(report,
+                        result.persistedReportId().orElse(-1), result.error().orElse(null)));
+                if (result.report().isEmpty()) {
+                    System.err.println("Sentinel diagnostic run failed: "
+                            + result.error().orElse("unknown error"));
+                }
+            });
+        } else {
+            monitoringService.start();
+        }
         System.out.println("Continuous monitoring started (interval: "
                 + monitoringConfiguration.interval().toSeconds() + " seconds).");
         System.out.println("Press Ctrl+C to stop NetScope gracefully.");
 
+    }
+
+    private static void printPreviousDiagnosticSummary(StoredDiagnosticReport stored) {
+        System.out.println("\nPREVIOUS SENTINEL REPORT");
+        System.out.println("--------------------------------");
+        System.out.println("Report ID   : " + stored.id());
+        System.out.println("Generated at: " + stored.report().generatedAt());
+        System.out.println("Summary     : " + stored.report().summary());
+        System.out.println("Findings    : " + stored.report().findings().size());
+        System.out.println("--------------------------------");
+    }
+
+    private static void printDiagnosticReport(
+            DiagnosticReport report, long persistedId, String persistenceError) {
+        System.out.println("\nSENTINEL DIAGNOSTIC REPORT");
+        System.out.println("=========================================");
+        System.out.println("Report ID   : " + (persistedId > 0 ? persistedId : "not persisted"));
+        System.out.println("Generated at: " + report.generatedAt());
+        System.out.println("Summary     : " + report.summary());
+        System.out.println("Findings    : " + report.findings().size());
+        for (DiagnosticFinding finding : report.findings()) {
+            System.out.println("\n[" + finding.severity() + "] " + finding.title());
+            System.out.println("Category    : " + finding.category());
+            System.out.println("Confidence  : " + finding.confidence());
+            System.out.println("Details     : " + finding.explanation());
+            System.out.println("Next action : " + finding.recommendedNextAction());
+            for (var evidence : finding.supportingEvidence()) {
+                System.out.println("Evidence    : " + evidence.source() + " — "
+                        + evidence.observation() + evidence.observedAt()
+                        .map(at -> " (" + at + ")").orElse(""));
+            }
+        }
+        System.out.println("Persistence : " + (persistenceError == null
+                ? "saved" : "failed: " + persistenceError));
+        System.out.println("=========================================");
     }
 
     private static void printNetworkHealth(NetworkHealthReport report, Long persistedHealthId) {

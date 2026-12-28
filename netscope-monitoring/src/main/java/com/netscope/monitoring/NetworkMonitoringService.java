@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -22,6 +23,8 @@ public final class NetworkMonitoringService implements AutoCloseable {
     private final DeviceStatusEvaluator statusEvaluator;
     private final MonitoringScheduler scheduler;
     private final AtomicLong cycleCounter = new AtomicLong();
+    private final AtomicBoolean firstCycleCallbackInvoked = new AtomicBoolean();
+    private volatile Runnable firstCycleCallback;
 
     public NetworkMonitoringService(
             DeviceRegistry deviceRegistry,
@@ -45,6 +48,12 @@ public final class NetworkMonitoringService implements AutoCloseable {
     }
 
     public void start() {
+        scheduler.start();
+    }
+
+    /** Starts monitoring and invokes the callback once after the first completed cycle. */
+    public void start(Runnable afterFirstCycle) {
+        this.firstCycleCallback = Objects.requireNonNull(afterFirstCycle, "afterFirstCycle");
         scheduler.start();
     }
 
@@ -100,6 +109,16 @@ public final class NetworkMonitoringService implements AutoCloseable {
                             "failedProbes={3}, durationMs={4}, cycleError={5}",
                     new Object[]{cycleNumber, devicesChecked, successfulProbes, failedProbes,
                             durationMillis, cycleError == null ? "none" : cycleError});
+        }
+        Runnable callback = firstCycleCallback;
+        if (callback != null && firstCycleCallbackInvoked.compareAndSet(false, true)) {
+            try {
+                callback.run();
+            } catch (RuntimeException exception) {
+                LOGGER.log(Level.SEVERE,
+                        "Post-first-cycle callback failed; scheduled monitoring will continue",
+                        exception);
+            }
         }
     }
 

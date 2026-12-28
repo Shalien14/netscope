@@ -143,7 +143,7 @@ public final class SentinelDiagnosticEngine {
     private boolean hasMeaningfulEvidence(DiagnosticContext context) {
         if (context.snapshot().isPresent() && context.hasFreshSnapshot()) {
             NetworkHealthSnapshot snapshot = context.snapshot().orElseThrow();
-            return snapshot.gatewayStatus() != HealthStatus.UNKNOWN
+            if (snapshot.gatewayStatus() != HealthStatus.UNKNOWN
                     || snapshot.internetStatus() != HealthStatus.UNKNOWN
                     || snapshot.dnsStatus() != HealthStatus.UNKNOWN
                     || snapshot.networkQuality().quality() != NetworkQuality.UNKNOWN
@@ -151,10 +151,12 @@ public final class SentinelDiagnosticEngine {
                     || snapshot.internetLatency().isPresent()
                     || snapshot.dnsLatency().isPresent()
                     || snapshot.gatewayPacketLoss().isPresent()
-                    || snapshot.internetPacketLoss().isPresent();
+                    || snapshot.internetPacketLoss().isPresent()) {
+                return true;
+            }
         }
         if (context.assessment().isPresent() && context.hasFreshAssessment()) {
-            return context.assessment().orElseThrow().status() != HealthStatus.UNKNOWN;
+            if (context.assessment().orElseThrow().status() != HealthStatus.UNKNOWN) return true;
         }
         return context.currentDeviceSnapshots().stream()
                 .anyMatch(value -> value.status().status() != DeviceStatus.UNKNOWN);
