@@ -31,6 +31,31 @@ public final class DatabaseInitializer {
                     "ip_address TEXT, mac_address TEXT, hostname TEXT, interface_name TEXT, " +
                     "discovery_source TEXT NOT NULL, observed_at TEXT NOT NULL, " +
                     "FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE" +
+                    ")",
+            "CREATE TABLE IF NOT EXISTS network_health_snapshots (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                    "measured_at TEXT NOT NULL, measured_epoch_second INTEGER NOT NULL, measured_nano INTEGER NOT NULL, " +
+                    "overall_status TEXT NOT NULL, gateway_status TEXT NOT NULL, internet_status TEXT NOT NULL, " +
+                    "dns_status TEXT NOT NULL, network_quality_status TEXT NOT NULL, " +
+                    "gateway_latency_target TEXT, gateway_latency_min REAL, gateway_latency_avg REAL, gateway_latency_max REAL, gateway_latency_samples INTEGER, gateway_latency_measured_at TEXT, " +
+                    "internet_latency_target TEXT, internet_latency_min REAL, internet_latency_avg REAL, internet_latency_max REAL, internet_latency_samples INTEGER, internet_latency_measured_at TEXT, " +
+                    "dns_latency_target TEXT, dns_latency_min REAL, dns_latency_avg REAL, dns_latency_max REAL, dns_latency_samples INTEGER, dns_latency_measured_at TEXT, " +
+                    "gateway_loss_target TEXT, gateway_loss_total INTEGER, gateway_loss_successful INTEGER, gateway_loss_failed INTEGER, gateway_loss_percent REAL, gateway_loss_measured_at TEXT, " +
+                    "internet_loss_target TEXT, internet_loss_total INTEGER, internet_loss_successful INTEGER, internet_loss_failed INTEGER, internet_loss_percent REAL, internet_loss_measured_at TEXT, " +
+                    "dns_measurement_present INTEGER NOT NULL, dns_measured_at TEXT, dns_total_queries INTEGER NOT NULL, dns_successful_queries INTEGER NOT NULL, dns_failed_queries INTEGER NOT NULL, " +
+                    "assessment_summary TEXT NOT NULL, assessed_at TEXT NOT NULL, assessed_epoch_second INTEGER NOT NULL, assessed_nano INTEGER NOT NULL" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_network_health_measured " +
+                    "ON network_health_snapshots(measured_epoch_second DESC, measured_nano DESC, id DESC)",
+            "CREATE TABLE IF NOT EXISTS network_health_dns_failures (" +
+                    "snapshot_id INTEGER NOT NULL, ordinal INTEGER NOT NULL, hostname TEXT NOT NULL, " +
+                    "PRIMARY KEY (snapshot_id, ordinal), " +
+                    "FOREIGN KEY (snapshot_id) REFERENCES network_health_snapshots(id) ON DELETE CASCADE" +
+                    ")",
+            "CREATE TABLE IF NOT EXISTS network_health_assessment_items (" +
+                    "snapshot_id INTEGER NOT NULL, item_type TEXT NOT NULL, ordinal INTEGER NOT NULL, item_text TEXT NOT NULL, " +
+                    "PRIMARY KEY (snapshot_id, item_type, ordinal), " +
+                    "FOREIGN KEY (snapshot_id) REFERENCES network_health_snapshots(id) ON DELETE CASCADE" +
                     ")"
     );
 

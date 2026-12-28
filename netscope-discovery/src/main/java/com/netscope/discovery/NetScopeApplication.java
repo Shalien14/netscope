@@ -13,11 +13,13 @@ import com.netscope.core.discovery.DeviceRegistry;
 import com.netscope.monitoring.MonitoringConfiguration;
 import com.netscope.monitoring.LatencyMeasurement;
 import com.netscope.monitoring.NetworkHealthConfiguration;
+import com.netscope.monitoring.NetworkHealthReport;
 import com.netscope.monitoring.NetworkHealthService;
-import com.netscope.monitoring.NetworkHealthSnapshot;
 import com.netscope.monitoring.NetworkQualityAnalyzer;
 import com.netscope.monitoring.NetworkMonitoringService;
 import com.netscope.storage.SqliteDeviceRegistry;
+import com.netscope.storage.DatabaseInitializer;
+import com.netscope.storage.SqliteNetworkHealthHistoryRepository;
 
 
 import java.io.IOException;
@@ -99,8 +101,11 @@ public class NetScopeApplication {
 
         System.out.println("-----------------------------------------");
         DeviceRegistry deviceRegistry;
+        SqliteNetworkHealthHistoryRepository healthHistory;
+        DatabaseInitializer databaseInitializer = new DatabaseInitializer();
         try {
-            deviceRegistry = new SqliteDeviceRegistry();
+            deviceRegistry = new SqliteDeviceRegistry(databaseInitializer);
+            healthHistory = new SqliteNetworkHealthHistoryRepository(databaseInitializer);
         } catch (IOException | SQLException e) {
             System.err.println("Device database initialization failed: " + e.getMessage());
             return;
@@ -294,7 +299,7 @@ public class NetScopeApplication {
 
         NetworkHealthConfiguration healthConfiguration =
                 NetworkHealthConfiguration.fromSystemProperties();
-        NetworkHealthSnapshot healthSnapshot;
+        NetworkHealthReport healthReport;
         try (InetDnsHealthProbe dnsProbe = new InetDnsHealthProbe(healthConfiguration)) {
             NetworkHealthService healthService = new NetworkHealthService(
                     new InetLocalNetworkHealthProbe(
@@ -302,9 +307,15 @@ public class NetScopeApplication {
                     new InetInternetHealthProbe(healthConfiguration),
                     dnsProbe,
                     new NetworkQualityAnalyzer(healthConfiguration.qualityThresholds()));
-            healthSnapshot = healthService.checkHealth();
+            healthReport = healthService.checkHealthReport();
         }
-        printNetworkHealth(healthSnapshot);
+        Long persistedHealthId = null;
+        try {
+            persistedHealthId = healthHistory.save(healthReport.snapshot(), healthReport.assessment());
+        } catch (RuntimeException exception) {
+            System.err.println("Network health snapshot persistence failed: " + exception.getMessage());
+        }
+        printNetworkHealth(healthReport, persistedHealthId);
 
         MonitoringConfiguration monitoringConfiguration =
                 MonitoringConfiguration.fromSystemProperties();
@@ -321,26 +332,30 @@ public class NetScopeApplication {
 
     }
 
-    private static void printNetworkHealth(NetworkHealthSnapshot snapshot) {
-        System.out.println("\nNETWORK HEALTH");
-        System.out.println("================================================");
+    private static void printNetworkHealth(NetworkHealthReport report, Long persistedHealthId) {
+        var snapshot = report.snapshot();
+        System.out.println("\nNETWORK HEALTH REPORT");
+        System.out.println("--------------------------------");
+        System.out.println("Overall Status : " + report.assessment().status());
         System.out.println("Gateway status  : " + snapshot.gatewayStatus());
         System.out.println("Gateway latency : " + formatLatency(snapshot.gatewayLatency()));
+        System.out.println("Gateway loss    : " + formatPacketLoss(snapshot.gatewayPacketLoss()));
         System.out.println("Internet status : " + snapshot.internetStatus());
         System.out.println("Internet latency: " + formatLatency(snapshot.internetLatency()));
-        System.out.println("Gateway loss    : " + formatPacketLoss(snapshot.gatewayPacketLoss()));
         System.out.println("Internet loss   : " + formatPacketLoss(snapshot.internetPacketLoss()));
         System.out.println("DNS status      : " + snapshot.dnsStatus());
         System.out.println("DNS latency     : " + formatLatency(snapshot.dnsLatency()));
         snapshot.dnsMeasurement().ifPresent(dns -> {
-            System.out.println("DNS queries     : " + dns.successfulQueries() + "/"
-                    + dns.totalQueries() + " successful; failed hosts=" + dns.failedHostnames());
+            System.out.println("DNS queries     : " + dns.successfulQueries() + " successes, "
+                    + dns.failedQueries() + " failures; failed hosts=" + dns.failedHostnames());
         });
         System.out.println("Network quality : " + snapshot.networkQuality().quality());
-        snapshot.networkQuality().findings().forEach(finding ->
-                System.out.println("  - " + finding));
-        System.out.println("Measured at     : " + snapshot.measuredAt());
-        System.out.println("------------------------------------------------");
+        System.out.println("Assessment      : " + report.assessment().summary());
+        report.assessment().conditions().forEach(condition ->
+                System.out.println("  - " + condition));
+        System.out.println("Snapshot        : " + (persistedHealthId == null
+                ? "Persistence failed" : "Persisted successfully (id=" + persistedHealthId + ")"));
+        System.out.println("--------------------------------");
     }
 
     private static String formatLatency(Optional<LatencyMeasurement> measurement) {

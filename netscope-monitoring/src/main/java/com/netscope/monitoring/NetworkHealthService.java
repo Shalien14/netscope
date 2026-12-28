@@ -87,6 +87,12 @@ public final class NetworkHealthService {
         return snapshot;
     }
 
+    /** Collects component measurements and returns their explainable combined assessment. */
+    public NetworkHealthReport checkHealthReport() {
+        NetworkHealthSnapshot snapshot = checkHealth();
+        return new NetworkHealthReport(snapshot, new NetworkHealthAssessor().assess(snapshot));
+    }
+
     private Optional<DnsHealthMeasurement> measureDnsIndependently() {
         try {
             return Optional.of(Objects.requireNonNull(dnsProbe.measure(), "DNS result"));

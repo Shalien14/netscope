@@ -20,7 +20,35 @@ Startup performs the existing interface, gateway, ARP, and active subnet discove
 
 ## Network Health Intelligence
 
-Feature 08 performs a one-shot health check during application startup. `NetworkHealthService` runs gateway, external reachability, and DNS probes independently, then prints the measurements and a common snapshot timestamp. Health status is in memory only; no health history is written to SQLite.
+Feature 08 performs a one-shot health check during application startup. `NetworkHealthService` runs gateway, external reachability, and DNS probes independently. `NetworkHealthAssessor` combines those results with the network quality assessment into an explainable overall status. The complete report is appended to SQLite at `data/netscope.db`; every run creates a new historical record.
+
+### Combined assessment
+
+The overall status is `HEALTHY`, `DEGRADED`, `UNAVAILABLE`, or `UNKNOWN`. The assessment includes a short summary, detected conditions, contributing measurements, and the assessment timestamp. It does not calculate a numeric score.
+
+- `HEALTHY` requires healthy gateway, internet, and DNS results plus `GOOD` network quality.
+- `DEGRADED` reports component degradation or poor network quality when connectivity evidence remains; DNS failure by itself never means the whole network is unavailable.
+- `UNAVAILABLE` distinguishes an unavailable local gateway from unavailable external connectivity. External unavailability is only classified when the gateway is healthy. An uncorroborated internet failure remains `UNKNOWN`.
+- `UNKNOWN` means important evidence is missing or insufficient. It is never treated as an outage.
+
+An unavailable gateway is reported as a local connectivity failure. Gateway, internet, DNS, and quality evidence remain in the stored report even when another component fails.
+
+### SQLite health history
+
+`SqliteNetworkHealthHistoryRepository` appends snapshots, measurements, assessment text, detected conditions, and contributing evidence. Gateway, internet, and DNS latency statistics and packet-loss counts retain their precision and individual measurement timestamps. Missing optional measurements remain absent. Normalized child tables hold DNS failure hostnames and assessment details; existing device tables are not changed. Writes use a transaction, so a failed child insert rolls back the parent snapshot too.
+
+History queries are bounded (1–1000 results) and ordered newest first. From Java:
+
+```java
+var history = new SqliteNetworkHealthHistoryRepository();
+var latest = history.findLatest();
+var recent = history.findRecent(20);
+var interval = history.findBetween(startInclusive, endExclusive, 100);
+```
+
+The application saves one snapshot after its existing initial discovery and health probes, prints the overall assessment and reasons, then continues its existing device monitoring lifecycle. It does not add a health scheduler.
+
+Console report fields include actual measured gateway, internet, DNS, packet-loss, and quality values, followed by the assessment conditions and the stored snapshot ID. Unavailable values are printed as `unavailable`; no sample values are synthesized.
 
 ### Gateway health
 
@@ -91,4 +119,4 @@ The health check runs once during startup; it does not add another scheduler or 
 
 ### Measurement limitations
 
-Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run once at startup; there is no separate health scheduler. Persisted health history and an overall numeric score are not implemented.
+Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run once at startup; there is no separate health scheduler. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
