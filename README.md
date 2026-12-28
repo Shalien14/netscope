@@ -117,6 +117,32 @@ mvn -Dnetscope.health.gateway.timeout-ms=750 \
 
 The health check runs once during startup; it does not add another scheduler or alter the existing 30-second device-monitoring interval.
 
+## Sentinel Diagnostic Engine
+
+Sentinel is a deterministic, rule-based diagnostic foundation in `netscope-monitoring`. It accepts an existing `NetworkHealthSnapshot`, an existing `NetworkHealthAssessment`, and/or the current `DeviceMonitoringStatus` values supplied by the caller. It analyzes those values only: Sentinel does not run probes, inspect the operating system, access SQLite, or change Feature 08 health classification.
+
+Each immutable `DiagnosticFinding` includes a stable rule-based ID, category, severity, confidence, title, explanation, timestamped supporting evidence, and a recommended next action. A `DiagnosticReport` sorts findings by severity and then category relevance. With no actionable evidence, Sentinel returns an informational insufficient-evidence finding; healthy evidence with no diagnosed issue returns an empty finding list.
+
+Supported rules:
+
+- **Gateway unavailable:** reports a local gateway connectivity symptom as critical with high confidence. It explicitly avoids claiming the router hardware is faulty.
+- **Possible upstream issue:** requires a healthy gateway and unavailable external targets. It is a warning with medium confidence because Java reachability failures do not prove that general internet access is down.
+- **DNS unavailable:** reports a DNS resolution problem with high confidence. If external IP checks are healthy, the explanation says the symptom appears isolated to DNS.
+- **Network quality degraded:** requires `ELEVATED` or `POOR` quality plus matching available latency or packet-loss evidence. Confidence is medium for one supporting measurement and high for more than one. Missing measurements are not fabricated.
+- **Device offline:** requires the existing state machine to report `OFFLINE`; `UNKNOWN` and `SUSPECTED_OFFLINE` do not trigger this rule. It reports each affected device with high confidence in the observed monitoring state, without claiming the device is powered off.
+- **Multiple devices offline:** requires at least two `OFFLINE` statuses and reports a possible LAN-wide issue as a warning with medium confidence.
+
+Severity expresses the priority of the symptom (critical, warning, informational). Confidence expresses how directly the supplied evidence supports the stated diagnosis; it does not establish hardware or provider root cause. The engine can be called independently with synthetic or collected inputs:
+
+```java
+var sentinel = new SentinelDiagnosticEngine();
+var report = sentinel.analyze(healthSnapshot, deviceMonitoringStatuses);
+```
+
+### Sentinel limitations
+
+Sentinel currently provides diagnostic rules and models only; it is not yet wired into the application’s startup or continuous monitoring lifecycle. Device states are in-memory and have no timestamps, so callers must supply current state. Multiple offline devices are only a possible shared LAN issue, not proof of a common cause. Upstream diagnosis inherits the platform-dependent limitations of `InetAddress.isReachable()`. Batch 2 can add report persistence and application integration without moving rules into storage or discovery.
+
 ### Measurement limitations
 
 Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run once at startup; there is no separate health scheduler. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
