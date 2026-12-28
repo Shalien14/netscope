@@ -7,6 +7,7 @@ public record Device(
         String ipAddress,
         String macAddress,
         String hostname,
-        Instant lastSeen
+        String interfaceName,
+        String discoverySource,
+        Instant observedAt
 ) {}
-

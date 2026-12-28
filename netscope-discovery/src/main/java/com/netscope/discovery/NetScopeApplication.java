@@ -2,9 +2,7 @@
 package com.netscope.discovery;
 
 import com.netscope.core.model.NetworkInterfaceInfo;
-
 import com.netscope.core.model.Device;
-
 import com.netscope.core.model.GatewayInfo;
 import com.netscope.core.discovery.DeviceDiscovery;
 
@@ -90,61 +88,53 @@ public class NetScopeApplication {
 
         try {
 
-            DeviceDiscovery deviceDiscovery =
-                    new ArpDeviceDiscovery();
+        DeviceDiscovery deviceDiscovery =
+                new ArpDeviceDiscovery();
 
-            List<Device> devices =
-                    deviceDiscovery.discoverDevices();
+        List<Device> devices =
+                deviceDiscovery.discoverDevices();
 
-            if (devices.isEmpty()) {
+        System.out.println(
+                "Devices observed: " + devices.size()
+        );
+
+        for (Device device : devices) {
+
+                System.out.println("Device ID  : " + device.id());
+                System.out.println("IP Address : " + device.ipAddress());
+                System.out.println("MAC Address: " + device.macAddress());
 
                 System.out.println(
-                        "No devices found in the ARP table."
+                        "Hostname   : " +
+                        (device.hostname() == null
+                                ? "Unknown"
+                                : device.hostname())
                 );
-
-            } else {
 
                 System.out.println(
-                        "Devices observed: " + devices.size()
+                        "Interface  : " + device.interfaceName()
                 );
 
-                for (Device device : devices) {
+                System.out.println(
+                        "Source     : " + device.discoverySource()
+                );
 
-                    System.out.println(
-                            "Device ID  : " + device.id()
-                    );
+                System.out.println(
+                        "Observed At: " + device.observedAt()
+                );
 
-                    System.out.println(
-                            "IP Address : " + device.ipAddress()
-                    );
-
-                    System.out.println(
-                            "MAC Address: " + device.macAddress()
-                    );
-
-                    System.out.println(
-                            "Hostname   : " +
-                            (device.hostname() == null
-                                    ? "Unknown"
-                                    : device.hostname())
-                    );
-
-                    System.out.println(
-                            "Observed At: " + device.lastSeen()
-                    );
-
-                    System.out.println(
-                            "------------------------------------------------"
-                    );
-                }
-            }
+                System.out.println(
+                        "------------------------------------------------"
+                );
+        }
 
         } catch (Exception e) {
 
-            System.err.println(
-                    "Device discovery failed: " + e.getMessage()
-            );
+        System.err.println(
+                "Device discovery failed: " + e.getMessage()
+        );
         }
+
 
     }
 }
