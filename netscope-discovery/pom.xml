@@ -19,6 +19,11 @@
             <artifactId>netscope-core</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>com.netscope</groupId>
+            <artifactId>netscope-storage</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 
     <build>

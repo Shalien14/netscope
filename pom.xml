@@ -13,6 +13,7 @@
     <modules>
         <module>netscope-core</module>
         <module>netscope-discovery</module>
+        <module>netscope-storage</module>
     </modules>
 
     <properties>

@@ -9,8 +9,11 @@ import com.netscope.core.model.LocalSubnet;
 import com.netscope.core.model.HostProbeResult;
 import com.netscope.core.discovery.ActiveHostScanner;
 import com.netscope.core.discovery.SubnetResolver;
+import com.netscope.storage.SqliteDeviceRegistry;
 
 
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.Optional;
 import java.util.List;
 
@@ -87,8 +90,13 @@ public class NetScopeApplication {
         }
 
         System.out.println("-----------------------------------------");
-        InMemoryDeviceRegistry deviceRegistry =
-        new InMemoryDeviceRegistry();
+        SqliteDeviceRegistry deviceRegistry;
+        try {
+            deviceRegistry = new SqliteDeviceRegistry();
+        } catch (IOException | SQLException e) {
+            System.err.println("Device database initialization failed: " + e.getMessage());
+            return;
+        }
 
         DeviceIntelligenceService intelligenceService =
                 new DeviceIntelligenceService(deviceRegistry);
