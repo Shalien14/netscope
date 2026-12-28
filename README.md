@@ -312,3 +312,25 @@ For a React development server, set `NETSCOPE_API_CORS_ALLOWED_ORIGINS=http://lo
 ### Measurement limitations
 
 Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run once at startup; there is no separate health scheduler. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
+
+## React dashboard foundation
+
+Feature 11 Batch 1 adds a standalone React and TypeScript Vite app under `frontend/` in this repository. It uses React Router, TanStack Query, Tailwind CSS, Recharts, and Lucide React. The overview consumes the existing `/api/v1` endpoints through one typed client; each panel can show loading, empty, partial, and request-failure states independently. Device online counts come only from the returned monitoring statuses. Latency trends are drawn only from persisted health history. Navigation destinations for Devices, Health, Sentinel, History, and Settings are foundation placeholders for later dashboard work.
+
+Start the API and dashboard in separate terminals:
+
+```sh
+mvn -pl netscope-api spring-boot:run
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. Vite proxies `/api` to `http://127.0.0.1:8080`, so local development does not need a permissive CORS policy. `frontend/.env.example` documents `VITE_API_BASE_URL`; it defaults to `/api/v1` and can be set to an API base URL for another deployment. Do not place credentials in frontend environment variables.
+
+Run the dashboard checks from `frontend/`:
+
+```sh
+npm test
+npm run build
+```
