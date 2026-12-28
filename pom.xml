@@ -14,6 +14,7 @@
         <module>netscope-core</module>
         <module>netscope-discovery</module>
         <module>netscope-storage</module>
+        <module>netscope-monitoring</module>
     </modules>
 
     <properties>

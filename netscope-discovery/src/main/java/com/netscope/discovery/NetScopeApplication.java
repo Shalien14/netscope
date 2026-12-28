@@ -9,6 +9,9 @@ import com.netscope.core.model.LocalSubnet;
 import com.netscope.core.model.HostProbeResult;
 import com.netscope.core.discovery.ActiveHostScanner;
 import com.netscope.core.discovery.SubnetResolver;
+import com.netscope.core.discovery.DeviceRegistry;
+import com.netscope.monitoring.MonitoringConfiguration;
+import com.netscope.monitoring.NetworkMonitoringService;
 import com.netscope.storage.SqliteDeviceRegistry;
 
 
@@ -90,7 +93,7 @@ public class NetScopeApplication {
         }
 
         System.out.println("-----------------------------------------");
-        SqliteDeviceRegistry deviceRegistry;
+        DeviceRegistry deviceRegistry;
         try {
             deviceRegistry = new SqliteDeviceRegistry();
         } catch (IOException | SQLException e) {
@@ -284,6 +287,18 @@ public class NetScopeApplication {
         System.out.println("------------------------------------------------");
         }
 
+        MonitoringConfiguration monitoringConfiguration =
+                MonitoringConfiguration.fromSystemProperties();
+        NetworkMonitoringService monitoringService = new NetworkMonitoringService(
+                deviceRegistry,
+                new InetDeviceProbe(),
+                monitoringConfiguration);
+        Runtime.getRuntime().addShutdownHook(new Thread(
+                monitoringService::close, "netscope-monitoring-shutdown"));
+        monitoringService.start();
+        System.out.println("Continuous monitoring started (interval: "
+                + monitoringConfiguration.interval().toSeconds() + " seconds).");
+        System.out.println("Press Ctrl+C to stop NetScope gracefully.");
 
     }
 }
