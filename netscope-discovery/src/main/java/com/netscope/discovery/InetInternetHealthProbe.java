@@ -4,7 +4,9 @@ import com.netscope.monitoring.HealthProbeResult;
 import com.netscope.monitoring.HealthStatus;
 import com.netscope.monitoring.InternetHealthProbe;
 import com.netscope.monitoring.LatencyMeasurement;
+import com.netscope.monitoring.MeasurementStatistics;
 import com.netscope.monitoring.NetworkHealthConfiguration;
+import com.netscope.monitoring.PacketLossMeasurement;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -53,6 +55,8 @@ public final class InetInternetHealthProbe implements InternetHealthProbe {
         int validTargets = 0;
         int targetsWhoseSamplesAllThrew = 0;
         int sampleCount = configuration.latencySamples();
+        int successfulLossProbes = 0;
+        int failedLossProbes = 0;
 
         for (String target : configuration.externalTargets()) {
             InetAddress address;
@@ -102,19 +106,46 @@ public final class InetInternetHealthProbe implements InternetHealthProbe {
                         "Internet health target {0} had no successful responses ({1} samples)",
                         new Object[]{target, sampleCount});
             }
+
+            int targetLossSuccesses = 0;
+            int targetLossFailures = 0;
+            for (int probe = 1; probe <= configuration.packetLossProbeCount(); probe++) {
+                try {
+                    if (reachabilityCheck.isReachable(address,
+                            Math.toIntExact(configuration.packetLossProbeTimeout().toMillis()))) {
+                        targetLossSuccesses++;
+                    } else {
+                        targetLossFailures++;
+                    }
+                } catch (IOException | SecurityException exception) {
+                    LOGGER.log(Level.WARNING,
+                            "Internet packet-loss probe failed for target " + target, exception);
+                }
+            }
+            successfulLossProbes += targetLossSuccesses;
+            failedLossProbes += targetLossFailures;
+            LOGGER.log(Level.INFO,
+                    "Internet packet loss target {0}: {1}/{2} failed probes",
+                    new Object[]{target, targetLossFailures,
+                            targetLossSuccesses + targetLossFailures});
         }
 
         HealthStatus status = assess(configuredTargets, validTargets,
                 targetsWithResponse, targetsWithSuccess, targetsWhoseSamplesAllThrew,
                 sampleCount, successfulLatencies.size());
-        Optional<LatencyMeasurement> latency = latencyMeasurement(successfulLatencies);
+        Optional<LatencyMeasurement> latency = MeasurementStatistics.latency(
+                String.join(", ", configuration.externalTargets()),
+                successfulLatencies, clock.instant());
+        Optional<PacketLossMeasurement> packetLoss = MeasurementStatistics.packetLoss(
+                String.join(", ", configuration.externalTargets()),
+                successfulLossProbes, failedLossProbes, clock.instant());
         LOGGER.log(Level.INFO,
                 "Internet health: status={0}, respondingTargets={1}/{2}, " +
-                        "successfulSamples={3}/{4}, latency={5}",
+                        "successfulSamples={3}/{4}, latency={5}, packetLoss={6}",
                 new Object[]{status, targetsWithSuccess, configuredTargets,
                         successfulLatencies.size(), validTargets * sampleCount,
-                        formatLatency(latency)});
-        return new HealthProbeResult(status, latency);
+                        formatLatency(latency), formatPacketLoss(packetLoss)});
+        return new HealthProbeResult(status, latency, packetLoss);
     }
 
     private HealthStatus assess(
@@ -142,21 +173,15 @@ public final class InetInternetHealthProbe implements InternetHealthProbe {
         return HealthStatus.UNKNOWN;
     }
 
-    private Optional<LatencyMeasurement> latencyMeasurement(List<Double> samples) {
-        if (samples.isEmpty()) {
-            return Optional.empty();
-        }
-        double minimum = samples.stream().mapToDouble(Double::doubleValue).min().orElseThrow();
-        double maximum = samples.stream().mapToDouble(Double::doubleValue).max().orElseThrow();
-        double average = samples.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
-        return Optional.of(new LatencyMeasurement(
-                String.join(", ", configuration.externalTargets()), minimum, average,
-                maximum, samples.size(), clock.instant()));
-    }
-
     private String formatLatency(Optional<LatencyMeasurement> latency) {
         return latency.map(value -> String.format("min=%.2fms,avg=%.2fms,max=%.2fms",
                 value.minimumMillis(), value.averageMillis(), value.maximumMillis()))
+                .orElse("unavailable");
+    }
+
+    private String formatPacketLoss(Optional<PacketLossMeasurement> packetLoss) {
+        return packetLoss.map(value -> String.format("%.2f%% (%d/%d failed)",
+                value.lossPercentage(), value.failedProbes(), value.totalProbes()))
                 .orElse("unavailable");
     }
 

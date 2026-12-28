@@ -15,6 +15,7 @@ import com.netscope.monitoring.LatencyMeasurement;
 import com.netscope.monitoring.NetworkHealthConfiguration;
 import com.netscope.monitoring.NetworkHealthService;
 import com.netscope.monitoring.NetworkHealthSnapshot;
+import com.netscope.monitoring.NetworkQualityAnalyzer;
 import com.netscope.monitoring.NetworkMonitoringService;
 import com.netscope.storage.SqliteDeviceRegistry;
 
@@ -293,11 +294,16 @@ public class NetScopeApplication {
 
         NetworkHealthConfiguration healthConfiguration =
                 NetworkHealthConfiguration.fromSystemProperties();
-        NetworkHealthService healthService = new NetworkHealthService(
-                new InetLocalNetworkHealthProbe(
-                        new SystemGatewayResolver(), healthConfiguration),
-                new InetInternetHealthProbe(healthConfiguration));
-        NetworkHealthSnapshot healthSnapshot = healthService.checkHealth();
+        NetworkHealthSnapshot healthSnapshot;
+        try (InetDnsHealthProbe dnsProbe = new InetDnsHealthProbe(healthConfiguration)) {
+            NetworkHealthService healthService = new NetworkHealthService(
+                    new InetLocalNetworkHealthProbe(
+                            new SystemGatewayResolver(), healthConfiguration),
+                    new InetInternetHealthProbe(healthConfiguration),
+                    dnsProbe,
+                    new NetworkQualityAnalyzer(healthConfiguration.qualityThresholds()));
+            healthSnapshot = healthService.checkHealth();
+        }
         printNetworkHealth(healthSnapshot);
 
         MonitoringConfiguration monitoringConfiguration =
@@ -322,6 +328,17 @@ public class NetScopeApplication {
         System.out.println("Gateway latency : " + formatLatency(snapshot.gatewayLatency()));
         System.out.println("Internet status : " + snapshot.internetStatus());
         System.out.println("Internet latency: " + formatLatency(snapshot.internetLatency()));
+        System.out.println("Gateway loss    : " + formatPacketLoss(snapshot.gatewayPacketLoss()));
+        System.out.println("Internet loss   : " + formatPacketLoss(snapshot.internetPacketLoss()));
+        System.out.println("DNS status      : " + snapshot.dnsStatus());
+        System.out.println("DNS latency     : " + formatLatency(snapshot.dnsLatency()));
+        snapshot.dnsMeasurement().ifPresent(dns -> {
+            System.out.println("DNS queries     : " + dns.successfulQueries() + "/"
+                    + dns.totalQueries() + " successful; failed hosts=" + dns.failedHostnames());
+        });
+        System.out.println("Network quality : " + snapshot.networkQuality().quality());
+        snapshot.networkQuality().findings().forEach(finding ->
+                System.out.println("  - " + finding));
         System.out.println("Measured at     : " + snapshot.measuredAt());
         System.out.println("------------------------------------------------");
     }
@@ -334,6 +351,16 @@ public class NetScopeApplication {
         return String.format("target=%s, min=%.2f ms, avg=%.2f ms, max=%.2f ms (%d samples)",
                 latency.target(), latency.minimumMillis(), latency.averageMillis(),
                 latency.maximumMillis(), latency.sampleCount());
+    }
+
+    private static String formatPacketLoss(
+            Optional<com.netscope.monitoring.PacketLossMeasurement> measurement) {
+        if (measurement.isEmpty()) {
+            return "unavailable";
+        }
+        var loss = measurement.orElseThrow();
+        return String.format("%.2f%% (%d/%d failed)", loss.lossPercentage(),
+                loss.failedProbes(), loss.totalProbes());
     }
 }
 

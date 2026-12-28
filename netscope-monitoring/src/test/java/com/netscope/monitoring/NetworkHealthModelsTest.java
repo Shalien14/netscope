@@ -58,4 +58,21 @@ class NetworkHealthModelsTest {
         assertEquals(Optional.empty(), snapshot.internetLatency());
         assertEquals(measuredAt, snapshot.measuredAt());
     }
+
+    @Test
+    void validatesDnsQueryCountsAndLatencySamples() {
+        LatencyMeasurement latency = new LatencyMeasurement(
+                "DNS resolution", 2.0, 3.0, 4.0, 2, measuredAt);
+        DnsHealthMeasurement measurement = new DnsHealthMeasurement(
+                HealthStatus.DEGRADED, 3, 2, 1, java.util.List.of("bad.example"),
+                Optional.of(latency), measuredAt);
+
+        assertEquals(2, measurement.successfulQueries());
+        assertThrows(IllegalArgumentException.class,
+                () -> new DnsHealthMeasurement(HealthStatus.HEALTHY,
+                        3, 2, 0, java.util.List.of(), Optional.of(latency), measuredAt));
+        assertThrows(IllegalArgumentException.class,
+                () -> new DnsHealthMeasurement(HealthStatus.UNAVAILABLE,
+                        0, 0, 0, java.util.List.of(), Optional.empty(), measuredAt));
+    }
 }

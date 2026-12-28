@@ -6,7 +6,9 @@ import com.netscope.monitoring.HealthProbeResult;
 import com.netscope.monitoring.HealthStatus;
 import com.netscope.monitoring.LatencyMeasurement;
 import com.netscope.monitoring.LocalNetworkHealthProbe;
+import com.netscope.monitoring.MeasurementStatistics;
 import com.netscope.monitoring.NetworkHealthConfiguration;
+import com.netscope.monitoring.PacketLossMeasurement;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -101,11 +103,29 @@ public final class InetLocalNetworkHealthProbe implements LocalNetworkHealthProb
                     completedResponses, configuration.latencySamples());
             Optional<LatencyMeasurement> latency = latencyMeasurement(
                     gateway.ipAddress(), successfulLatencies);
+            int successfulLossProbes = 0;
+            int failedLossProbes = 0;
+            for (int probe = 1; probe <= configuration.packetLossProbeCount(); probe++) {
+                try {
+                    if (reachabilityCheck.isReachable(address, networkInterface,
+                            Math.toIntExact(configuration.packetLossProbeTimeout().toMillis()))) {
+                        successfulLossProbes++;
+                    } else {
+                        failedLossProbes++;
+                    }
+                } catch (IOException | SecurityException exception) {
+                    LOGGER.log(Level.WARNING,
+                            "Gateway packet-loss probe " + probe + " was unavailable", exception);
+                }
+            }
+            Optional<PacketLossMeasurement> packetLoss = MeasurementStatistics.packetLoss(
+                    gateway.ipAddress(), successfulLossProbes, failedLossProbes, clock.instant());
             LOGGER.log(Level.INFO, "Gateway health: target={0}, status={1}, " +
-                            "successfulSamples={2}/{3}, latency={4}",
+                            "successfulSamples={2}/{3}, latency={4}, packetLoss={5}",
                     new Object[]{gateway.ipAddress(), status, successfulLatencies.size(),
-                            configuration.latencySamples(), formatLatency(latency)});
-            return new HealthProbeResult(status, latency);
+                            configuration.latencySamples(), formatLatency(latency),
+                            formatPacketLoss(packetLoss)});
+            return new HealthProbeResult(status, latency, packetLoss);
         } catch (IOException | SecurityException exception) {
             LOGGER.log(Level.WARNING,
                     "Gateway health measurement unavailable; result is UNKNOWN", exception);
@@ -129,14 +149,7 @@ public final class InetLocalNetworkHealthProbe implements LocalNetworkHealthProb
 
     private Optional<LatencyMeasurement> latencyMeasurement(
             String target, List<Double> samples) {
-        if (samples.isEmpty()) {
-            return Optional.empty();
-        }
-        double minimum = samples.stream().mapToDouble(Double::doubleValue).min().orElseThrow();
-        double maximum = samples.stream().mapToDouble(Double::doubleValue).max().orElseThrow();
-        double average = samples.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
-        return Optional.of(new LatencyMeasurement(
-                target, minimum, average, maximum, samples.size(), clock.instant()));
+        return MeasurementStatistics.latency(target, samples, clock.instant());
     }
 
     private double elapsedMillis(long startedAt) {
@@ -146,6 +159,12 @@ public final class InetLocalNetworkHealthProbe implements LocalNetworkHealthProb
     private String formatLatency(Optional<LatencyMeasurement> latency) {
         return latency.map(value -> String.format("min=%.2fms,avg=%.2fms,max=%.2fms",
                 value.minimumMillis(), value.averageMillis(), value.maximumMillis()))
+                .orElse("unavailable");
+    }
+
+    private String formatPacketLoss(Optional<PacketLossMeasurement> packetLoss) {
+        return packetLoss.map(value -> String.format("%.2f%% (%d/%d failed)",
+                value.lossPercentage(), value.failedProbes(), value.totalProbes()))
                 .orElse("unavailable");
     }
 

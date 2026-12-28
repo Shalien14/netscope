@@ -37,6 +37,7 @@ class InetLocalNetworkHealthProbeTest {
         assertEquals(HealthStatus.HEALTHY, result.status());
         assertTrue(result.latency().isPresent());
         assertEquals(2, result.latency().orElseThrow().sampleCount());
+        assertEquals(2, result.packetLoss().orElseThrow().totalProbes());
     }
 
     @Test
@@ -78,7 +79,7 @@ class InetLocalNetworkHealthProbeTest {
 
         assertEquals(HealthStatus.UNAVAILABLE, result.status());
         assertTrue(result.latency().isEmpty());
-        assertEquals(2, calls.get());
+        assertEquals(4, calls.get());
     }
 
     @Test
@@ -110,7 +111,10 @@ class InetLocalNetworkHealthProbeTest {
 
     private NetworkHealthConfiguration configuration(int samples) {
         return new NetworkHealthConfiguration(Duration.ofMillis(40), Duration.ofMillis(40),
-                samples, java.util.List.of("192.0.2.1", "198.51.100.1"));
+                samples, java.util.List.of("192.0.2.1", "198.51.100.1"),
+                Duration.ofMillis(40), java.util.List.of("example.test", "invalid.test"),
+                1, 2, Duration.ofMillis(40),
+                com.netscope.monitoring.NetworkQualityThresholds.defaults());
     }
 
     private NetworkInterface fakeInterface() {

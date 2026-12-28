@@ -29,8 +29,9 @@ class InetInternetHealthProbeTest {
         var result = probe.measure();
 
         assertEquals(HealthStatus.HEALTHY, result.status());
-        assertEquals(4, calls.get());
+        assertEquals(8, calls.get());
         assertEquals(4, result.latency().orElseThrow().sampleCount());
+        assertEquals(4, result.packetLoss().orElseThrow().totalProbes());
     }
 
     @Test
@@ -92,7 +93,13 @@ class InetInternetHealthProbeTest {
         NetworkHealthConfiguration configuration = new NetworkHealthConfiguration(
                 Duration.ofMillis(30), Duration.ofMillis(30), samples,
                 List.of("1.1.1.1", "8.8.8.8"));
-        return new InetInternetHealthProbe(configuration, NumericAddressParser::parse,
+        NetworkHealthConfiguration boundedConfiguration = new NetworkHealthConfiguration(
+                configuration.gatewayProbeTimeout(), configuration.internetProbeTimeout(),
+                configuration.latencySamples(), configuration.externalTargets(),
+                configuration.dnsTimeout(), configuration.dnsTestHostnames(),
+                configuration.dnsQueriesPerHostname(), 2, Duration.ofMillis(30),
+                configuration.qualityThresholds());
+        return new InetInternetHealthProbe(boundedConfiguration, NumericAddressParser::parse,
                 check, java.time.Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
     }
 }
