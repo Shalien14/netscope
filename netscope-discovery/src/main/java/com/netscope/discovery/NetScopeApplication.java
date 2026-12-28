@@ -11,6 +11,10 @@ import com.netscope.core.discovery.ActiveHostScanner;
 import com.netscope.core.discovery.SubnetResolver;
 import com.netscope.core.discovery.DeviceRegistry;
 import com.netscope.monitoring.MonitoringConfiguration;
+import com.netscope.monitoring.LatencyMeasurement;
+import com.netscope.monitoring.NetworkHealthConfiguration;
+import com.netscope.monitoring.NetworkHealthService;
+import com.netscope.monitoring.NetworkHealthSnapshot;
 import com.netscope.monitoring.NetworkMonitoringService;
 import com.netscope.storage.SqliteDeviceRegistry;
 
@@ -287,6 +291,15 @@ public class NetScopeApplication {
         System.out.println("------------------------------------------------");
         }
 
+        NetworkHealthConfiguration healthConfiguration =
+                NetworkHealthConfiguration.fromSystemProperties();
+        NetworkHealthService healthService = new NetworkHealthService(
+                new InetLocalNetworkHealthProbe(
+                        new SystemGatewayResolver(), healthConfiguration),
+                new InetInternetHealthProbe(healthConfiguration));
+        NetworkHealthSnapshot healthSnapshot = healthService.checkHealth();
+        printNetworkHealth(healthSnapshot);
+
         MonitoringConfiguration monitoringConfiguration =
                 MonitoringConfiguration.fromSystemProperties();
         NetworkMonitoringService monitoringService = new NetworkMonitoringService(
@@ -300,6 +313,27 @@ public class NetScopeApplication {
                 + monitoringConfiguration.interval().toSeconds() + " seconds).");
         System.out.println("Press Ctrl+C to stop NetScope gracefully.");
 
+    }
+
+    private static void printNetworkHealth(NetworkHealthSnapshot snapshot) {
+        System.out.println("\nNETWORK HEALTH");
+        System.out.println("================================================");
+        System.out.println("Gateway status  : " + snapshot.gatewayStatus());
+        System.out.println("Gateway latency : " + formatLatency(snapshot.gatewayLatency()));
+        System.out.println("Internet status : " + snapshot.internetStatus());
+        System.out.println("Internet latency: " + formatLatency(snapshot.internetLatency()));
+        System.out.println("Measured at     : " + snapshot.measuredAt());
+        System.out.println("------------------------------------------------");
+    }
+
+    private static String formatLatency(Optional<LatencyMeasurement> measurement) {
+        if (measurement.isEmpty()) {
+            return "unavailable";
+        }
+        LatencyMeasurement latency = measurement.orElseThrow();
+        return String.format("target=%s, min=%.2f ms, avg=%.2f ms, max=%.2f ms (%d samples)",
+                latency.target(), latency.minimumMillis(), latency.averageMillis(),
+                latency.maximumMillis(), latency.sampleCount());
     }
 }
 
