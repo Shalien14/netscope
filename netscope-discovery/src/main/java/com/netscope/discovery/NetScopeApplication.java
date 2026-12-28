@@ -87,7 +87,11 @@ public class NetScopeApplication {
         }
 
         System.out.println("-----------------------------------------");
+        InMemoryDeviceRegistry deviceRegistry =
+        new InMemoryDeviceRegistry();
 
+        DeviceIntelligenceService intelligenceService =
+                new DeviceIntelligenceService(deviceRegistry);
         System.out.println("\nDISCOVERED DEVICES");
         System.out.println("------------------------------------------------");
 
@@ -98,7 +102,7 @@ public class NetScopeApplication {
 
         List<Device> devices =
                 deviceDiscovery.discoverDevices();
-
+        intelligenceService.processArpResults(devices);
         System.out.println(
                 "Devices observed: " + devices.size()
         );
@@ -198,7 +202,7 @@ public class NetScopeApplication {
 
         List<HostProbeResult> hosts =
                 activeHostScanner.scan(localSubnet);
-
+        intelligenceService.processActiveScanResults(hosts);
         System.out.println("\nRESPONSIVE HOSTS");
         System.out.println("------------------------------------------------");
 
@@ -234,6 +238,42 @@ public class NetScopeApplication {
         System.err.println(
                 "Active subnet scan failed: " + e.getMessage()
         );
+        }
+
+        System.out.println("\nUNIFIED DEVICE REGISTRY");
+        System.out.println("================================================");
+
+        var registeredDevices = intelligenceService.getDevices();
+
+        System.out.println(
+                "Total registered devices: " + registeredDevices.size()
+        );
+
+        for (var device : registeredDevices) {
+
+        System.out.println("\nDevice ID : " + device.id());
+        System.out.println("MAC       : " +
+                (device.macAddress() == null
+                        ? "Unknown"
+                        : device.macAddress()));
+
+        System.out.println("Hostname  : " +
+                (device.hostname() == null
+                        ? "Unknown"
+                        : device.hostname()));
+
+        System.out.println("Interface : " + device.interfaceName());
+
+        System.out.println("IP Addresses : " + device.ipAddresses());
+
+        System.out.println("Discovery Sources : " +
+                device.discoverySources());
+
+        System.out.println("First Seen : " + device.firstSeen());
+
+        System.out.println("Last Observed : " + device.lastObserved());
+
+        System.out.println("------------------------------------------------");
         }
 
 
