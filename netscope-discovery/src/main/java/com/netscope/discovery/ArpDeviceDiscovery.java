@@ -14,6 +14,12 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.Set;
 
 public class ArpDeviceDiscovery implements DeviceDiscovery {
 
@@ -46,6 +52,7 @@ public class ArpDeviceDiscovery implements DeviceDiscovery {
                 new LinkedHashMap<>();
 
         Instant observedAt = Instant.now();
+        Set<String> localAddresses = getLocalIpv4Addresses();
 
         for (String line : output.split("\\R")) {
 
@@ -59,6 +66,10 @@ public class ArpDeviceDiscovery implements DeviceDiscovery {
             String ipAddress = matcher.group(2);
             String rawMacAddress = matcher.group(3);
             String interfaceName = matcher.group(4);
+            // Ignore addresses assigned to this computer.
+            if (localAddresses.contains(ipAddress)) {
+                continue;
+            }
 
             // Validate IPv4 address.
             if (!isValidIpv4(ipAddress)) {
@@ -164,47 +175,76 @@ public class ArpDeviceDiscovery implements DeviceDiscovery {
 
     private String executeArpCommand() throws IOException {
 
-        Process process = new ProcessBuilder("arp", "-a")
-                .redirectErrorStream(true)
-                .start();
+            Process process = new ProcessBuilder("arp", "-a")
+                    .redirectErrorStream(true)
+                    .start();
 
-        try {
+            try {
 
-            boolean completed = process.waitFor(
-                    5, TimeUnit.SECONDS
-            );
+                boolean completed = process.waitFor(
+                        5, TimeUnit.SECONDS
+                );
 
-            if (!completed) {
+                if (!completed) {
+
+                    process.destroyForcibly();
+
+                    throw new IOException(
+                            "ARP command timed out"
+                    );
+                }
+
+                String output = new String(
+                        process.getInputStream().readAllBytes()
+                );
+
+                if (process.exitValue() != 0) {
+
+                    throw new IOException(
+                            "ARP command failed: " + output
+                    );
+                }
+
+                return output;
+
+            } catch (InterruptedException e) {
 
                 process.destroyForcibly();
 
-                throw new IOException(
-                        "ARP command timed out"
-                );
-            }
-
-            String output = new String(
-                    process.getInputStream().readAllBytes()
-            );
-
-            if (process.exitValue() != 0) {
+                Thread.currentThread().interrupt();
 
                 throw new IOException(
-                        "ARP command failed: " + output
+                        "ARP discovery interrupted", e
                 );
             }
-
-            return output;
-
-        } catch (InterruptedException e) {
-
-            process.destroyForcibly();
-
-            Thread.currentThread().interrupt();
-
-            throw new IOException(
-                    "ARP discovery interrupted", e
-            );
         }
+
+        private Set<String> getLocalIpv4Addresses()
+            throws IOException {
+
+        Set<String> addresses = new HashSet<>();
+
+        Enumeration<NetworkInterface> interfaces =
+                NetworkInterface.getNetworkInterfaces();
+
+        while (interfaces != null && interfaces.hasMoreElements()) {
+
+            NetworkInterface networkInterface =
+                    interfaces.nextElement();
+
+            Enumeration<InetAddress> interfaceAddresses =
+                    networkInterface.getInetAddresses();
+
+            while (interfaceAddresses.hasMoreElements()) {
+
+                InetAddress address = interfaceAddresses.nextElement();
+
+                if (address instanceof Inet4Address) {
+                    addresses.add(address.getHostAddress());
+                }
+            }
+        }
+
+        return addresses;
     }
 }

@@ -5,6 +5,11 @@ import com.netscope.core.model.NetworkInterfaceInfo;
 import com.netscope.core.model.Device;
 import com.netscope.core.model.GatewayInfo;
 import com.netscope.core.discovery.DeviceDiscovery;
+import com.netscope.core.model.LocalSubnet;
+import com.netscope.core.model.HostProbeResult;
+import com.netscope.core.discovery.ActiveHostScanner;
+import com.netscope.core.discovery.SubnetResolver;
+
 
 import java.util.Optional;
 import java.util.List;
@@ -132,6 +137,102 @@ public class NetScopeApplication {
 
         System.err.println(
                 "Device discovery failed: " + e.getMessage()
+        );
+        }
+
+        System.out.println("\nACTIVE SUBNET SCAN");
+        System.out.println("------------------------------------------------");
+
+        try {
+
+        // Reuse the interface selected by the default route.
+        SystemGatewayResolver gatewayResolver =
+                new SystemGatewayResolver();
+
+        var gateway = gatewayResolver.detectDefaultGateway();
+
+        if (gateway.isEmpty()) {
+                throw new IllegalStateException(
+                        "Default gateway not found"
+                );
+        }
+
+        String interfaceName =
+                gateway.get().interfaceName();
+
+        SubnetResolver subnetResolver =
+                new SystemSubnetResolver();
+
+        Optional<LocalSubnet> subnet =
+                subnetResolver.resolveSubnet(interfaceName);
+
+        if (subnet.isEmpty()) {
+                throw new IllegalStateException(
+                        "Could not determine local IPv4 subnet"
+                );
+        }
+
+        LocalSubnet localSubnet = subnet.get();
+
+        System.out.println(
+                "Interface       : " + localSubnet.interfaceName()
+        );
+
+        System.out.println(
+                "Local IP        : " + localSubnet.localIpAddress()
+        );
+
+        System.out.println(
+                "Network         : " + localSubnet.networkAddress()
+                        + "/" + localSubnet.prefixLength()
+        );
+
+        System.out.println(
+                "Broadcast       : " + localSubnet.broadcastAddress()
+        );
+
+        System.out.println("\nScanning for responsive hosts...");
+
+        ActiveHostScanner activeHostScanner =
+                new InetReachabilityScanner();
+
+        List<HostProbeResult> hosts =
+                activeHostScanner.scan(localSubnet);
+
+        System.out.println("\nRESPONSIVE HOSTS");
+        System.out.println("------------------------------------------------");
+
+        System.out.println(
+                "Responsive hosts: " + hosts.size()
+        );
+
+        for (HostProbeResult host : hosts) {
+
+                System.out.println(
+                        "IP Address : " + host.ipAddress()
+                );
+
+                System.out.println(
+                        "Interface  : " + host.interfaceName()
+                );
+
+                System.out.println(
+                        "Probe      : " + host.probeMethod()
+                );
+
+                System.out.println(
+                        "Observed At: " + host.observedAt()
+                );
+
+                System.out.println(
+                        "------------------------------------------------"
+                );
+        }
+
+        } catch (Exception e) {
+
+        System.err.println(
+                "Active subnet scan failed: " + e.getMessage()
         );
         }
 
