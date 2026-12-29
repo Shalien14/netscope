@@ -10,6 +10,14 @@ Domains can be configured with the `netscope.traffic.domains` system property. E
 
 For example, `-Dnetscope.traffic.domains=lan|home|private|linux-nftables|gateway-forward|BOTH|DEVICE_ACCOUNTING|192.168.1.0/24` declares a measurement domain; it does not install firewall rules or create counters. A domain is complete only when its source reports healthy per-device counters with reliable identity coverage and both traffic directions. Operators must verify observation point, router/NAT topology, source bindings, and packet coverage before declaring a segment measured.
 
+### Router integration framework
+
+`netscope-collector` provides the vendor-neutral `RouterGatewayAdapter` contract. An adapter supplies immutable metadata, declared capabilities, a read-only connection method, runtime capability detection, and the existing `TrafficSourceAdapter.collect` method. `RouterGatewayAdapterRegistry` supports explicit registration and Java `ServiceLoader` discovery; adapter IDs must be unique. `RouterGatewayPollingCoordinator` serializes polling and converts adapter failures into normal unavailable source health without duplicating accounting, delta, reset, overflow, gap, or attribution logic.
+
+To add a verified integration, implement `RouterGatewayAdapter` in a separate module or package, publish a `META-INF/services/com.netscope.collector.RouterGatewayAdapter` entry, return a correctly scoped `TrafficSource`, and normalize raw observations into `TrafficCounterSnapshot` values. Use `RouterGatewayConnectionConfig` for host, port, protocol, bounded timeouts, and polling interval. Pass credentials only through the short-lived `RouterGatewayCredentials` object and clear them after connection setup. Adapter responses must distinguish connection timeout, authentication failure, unavailable router, malformed response, and unsupported protocol using `RouterGatewayConnectionException`.
+
+No vendor adapter is included until its documented API or protocol can be verified. SNMP interface counters remain interface-level measurements and cannot establish `DEVICE_ACCOUNTING`; a router integration must not claim complete per-device coverage without actual per-device counters and reliable identity attribution. The framework exposes no router write operation and does not enable SNMP, SSH, firewall rules, or privileged access by itself.
+
 ## Build and run
 
 Build all modules and tests from the repository root:
