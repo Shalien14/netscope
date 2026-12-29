@@ -1,7 +1,7 @@
-import { CircleHelp, CircleX, CircleCheck, TriangleAlert } from 'lucide-react'
+import { CircleHelp, CircleX, CircleCheck, Info, TriangleAlert } from 'lucide-react'
 import { cx } from '../../lib/utils/format'
 
-type Tone = 'healthy' | 'warning' | 'critical' | 'unknown'
+type Tone = 'healthy' | 'warning' | 'critical' | 'info' | 'unknown'
 
 function statusTone(status: string): Tone {
   switch (status.toUpperCase()) {
@@ -15,6 +15,7 @@ function statusTone(status: string): Tone {
     case 'UNAVAILABLE':
     case 'OFFLINE':
     case 'CRITICAL': return 'critical'
+    case 'INFO': return 'info'
     default: return 'unknown'
   }
 }
@@ -23,6 +24,7 @@ const symbols = {
   healthy: CircleCheck,
   warning: TriangleAlert,
   critical: CircleX,
+  info: Info,
   unknown: CircleHelp,
 }
 

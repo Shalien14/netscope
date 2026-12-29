@@ -313,9 +313,21 @@ For a React development server, set `NETSCOPE_API_CORS_ALLOWED_ORIGINS=http://lo
 
 Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run once at startup; there is no separate health scheduler. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
 
-## React dashboard foundation
+## React dashboard
 
-Feature 11 Batch 1 adds a standalone React and TypeScript Vite app under `frontend/` in this repository. It uses React Router, TanStack Query, Tailwind CSS, Recharts, and Lucide React. The overview consumes the existing `/api/v1` endpoints through one typed client; each panel can show loading, empty, partial, and request-failure states independently. Device online counts come only from the returned monitoring statuses. Latency trends are drawn only from persisted health history. Navigation destinations for Devices, Health, Sentinel, History, and Settings are foundation placeholders for later dashboard work.
+Feature 11 adds a standalone React and TypeScript Vite app under `frontend/` in this repository. It uses React Router, TanStack Query, Recharts, Lucide React, and custom responsive CSS. The overview consumes the existing `/api/v1` endpoints through one typed client; each panel can show loading, empty, partial, and request-failure states independently.
+
+Batch 2 replaces the feature placeholders with real pages:
+
+- **Devices (`/devices`)** — inventory from `GET /api/v1/devices` with status summaries derived only from returned monitoring statuses, search by hostname/IP/MAC/UUID, status and discovery-source filters, sortable columns, and an accessible expanded detail panel. No device-detail endpoint exists, so none is faked.
+- **Network health (`/health`)** — latest persisted health snapshot with connectivity overview, quality classification, measurement cards, gateway/external/DNS details, snapshot age/staleness, and the startup-only assessment limitation. Recharts latency and packet-loss history charts use persisted snapshots only.
+- **Sentinel (`/sentinel` and `/sentinel/:reportId`)** — latest diagnostic report, finding counts by severity, finding explanations/actions/evidence, recent reports, and a detail route backed by `GET /api/v1/diagnostics/{id}`. Empty findings, missing reports, invalid IDs, and missing evidence have distinct states.
+- **History (`/history`)** — combined persisted health and diagnostic history, newest first, with client-side All/Health/Diagnostic tabs, finding counts, highest severity, and links to Sentinel report detail. This does not imply server-side date filtering or pagination, which the API does not provide.
+- **Routing** — real 404 page for unknown routes, dynamic page titles, correct sidebar active states (including Sentinel detail), and working back/forward navigation.
+
+Shared frontend infrastructure centralizes typed API access, parameterized query keys, normalized history limits, query factories, retry behavior (no retries for 404/other 4xx responses), diagnostic detail caching, timestamp/age formatting, and reusable search, filter, badge, confidence, evidence, detail-panel, measurement, and query-state components. Existing overview behavior is preserved.
+
+The dashboard reflects backend limitations honestly: health checks run once at startup only, device monitoring runs on the existing ~30-second schedule, Sentinel runs once after the first monitoring cycle, and history endpoints are limited to newest-first results with `limit` 1–100 (no date filters or arbitrary pagination).
 
 Start the API and dashboard in separate terminals:
 
@@ -326,7 +338,7 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/api` to `http://127.0.0.1:8080`, so local development does not need a permissive CORS policy. `frontend/.env.example` documents `VITE_API_BASE_URL`; it defaults to `/api/v1` and can be set to an API base URL for another deployment. Do not place credentials in frontend environment variables.
+Open `http://127.0.0.1:5173`. Vite proxies `/api` to `http://127.0.0.1:8080`, so local development does not need a permissive CORS policy. `frontend/.env.example` documents `VITE_API_BASE_URL`; it defaults to `/api/v1` and can be set to an API base URL for another deployment. Do not place credentials in frontend environment variables. See `frontend/README.md` for routes, architecture, accessibility/responsive notes, and test coverage.
 
 Run the dashboard checks from `frontend/`:
 

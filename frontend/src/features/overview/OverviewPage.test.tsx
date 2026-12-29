@@ -50,7 +50,7 @@ const report: DiagnosticReportResponse = {
 }
 
 function renderOverview() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: Infinity } } })
   client.setQueryData(queryKeys.system, {
     applicationName: 'NetScope', apiStatus: 'UP', startedAt: '2026-12-01T10:00:00Z', serverTime: '2026-12-01T10:23:00Z',
   })
@@ -63,9 +63,9 @@ function renderOverview() {
   ]
   client.setQueryData(queryKeys.devices, devices)
   client.setQueryData(queryKeys.health, health)
-  client.setQueryData<HealthHistoryResponse>(queryKeys.healthHistory, { limit: 20, count: 0, snapshots: [] })
+  client.setQueryData<HealthHistoryResponse>(queryKeys.healthHistory(20), { limit: 20, count: 0, snapshots: [] })
   client.setQueryData(queryKeys.diagnostics, report)
-  client.setQueryData<DiagnosticHistoryResponse>(queryKeys.diagnosticHistory, { limit: 20, count: 1, reports: [report] })
+  client.setQueryData<DiagnosticHistoryResponse>(queryKeys.diagnosticHistory(20), { limit: 20, count: 1, reports: [report] })
 
   return render(<QueryClientProvider client={client}><MemoryRouter><OverviewPage /></MemoryRouter></QueryClientProvider>)
 }

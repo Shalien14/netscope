@@ -1,18 +1,28 @@
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, type RouteObject } from 'react-router'
 import { DashboardLayout } from '../components/layout/DashboardLayout'
+import { DevicesPage } from '../features/devices/DevicesPage'
+import { HealthPage } from '../features/health/HealthPage'
+import { HistoryPage } from '../features/history/HistoryPage'
 import { FeaturePlaceholder } from '../features/overview/FeaturePlaceholder'
 import { OverviewPage } from '../features/overview/OverviewPage'
+import { SentinelDetailPage } from '../features/sentinel/SentinelDetailPage'
+import { SentinelPage } from '../features/sentinel/SentinelPage'
+import { NotFoundPage } from './NotFoundPage'
 
-export const appRouter = createBrowserRouter([
+export const appRoutes: RouteObject[] = [
   {
     element: <DashboardLayout />,
     children: [
-      { path: '/', element: <OverviewPage /> },
-      { path: '/devices', element: <FeaturePlaceholder title="Devices" detail="The device registry is connected to the dashboard foundation. Device exploration is coming in a later dashboard batch." /> },
-      { path: '/health', element: <FeaturePlaceholder title="Network health" detail="Current health data is visible on Overview. Dedicated health history and measurement analysis will arrive in a later dashboard batch." /> },
-      { path: '/sentinel', element: <FeaturePlaceholder title="Sentinel" detail="The latest diagnostic summary is available on Overview. Full finding investigation is coming in a later dashboard batch." /> },
-      { path: '/history', element: <FeaturePlaceholder title="History" detail="Recent persisted diagnostic reports are previewed on Overview. Full history browsing is coming in a later dashboard batch." /> },
-      { path: '/settings', element: <FeaturePlaceholder title="Settings" detail="Dashboard connection settings use environment configuration for this foundation release." /> },
+      { index: true, element: <OverviewPage /> },
+      { path: 'devices', element: <DevicesPage /> },
+      { path: 'health', element: <HealthPage /> },
+      { path: 'sentinel', element: <SentinelPage /> },
+      { path: 'sentinel/:reportId', element: <SentinelDetailPage /> },
+      { path: 'history', element: <HistoryPage /> },
+      { path: 'settings', element: <FeaturePlaceholder title="Settings" detail="Dashboard connection settings use environment configuration for this foundation release." /> },
+      { path: '*', element: <NotFoundPage /> },
     ],
   },
-])
+]
+
+export const appRouter = createBrowserRouter(appRoutes)

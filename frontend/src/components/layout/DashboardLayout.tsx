@@ -6,7 +6,12 @@ import { ApiConnectionStatus } from './ApiConnectionStatus'
 import { Sidebar } from './Sidebar'
 import { cx } from '../../lib/utils/format'
 
-const pageTitles: Record<string, { title: string; subtitle: string }> = {
+interface PageHeading {
+  title: string
+  subtitle: string
+}
+
+const pageTitles: Record<string, PageHeading> = {
   '/': { title: 'Network overview', subtitle: 'A clear read on your local network.' },
   '/devices': { title: 'Devices', subtitle: 'Known devices and their current reachability.' },
   '/health': { title: 'Network health', subtitle: 'Connectivity, latency, and quality measurements.' },
@@ -15,13 +20,30 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   '/settings': { title: 'Settings', subtitle: 'Dashboard connection preferences.' },
 }
 
+const reportDetailTitle: PageHeading = {
+  title: 'Diagnostic report',
+  subtitle: 'Sentinel findings, evidence, and recommended actions.',
+}
+
+const notFoundTitle: PageHeading = {
+  title: 'Page not found',
+  subtitle: 'The requested NetScope page does not exist.',
+}
+
+export function resolvePageHeading(pathname: string): PageHeading {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  if (pageTitles[normalized]) return pageTitles[normalized]
+  if (/^\/sentinel\/[^/]+$/.test(normalized)) return reportDetailTitle
+  return notFoundTitle
+}
+
 export function DashboardLayout() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const location = useLocation()
   const queryClient = useQueryClient()
-  const page = pageTitles[location.pathname] ?? pageTitles['/']
+  const page = resolvePageHeading(location.pathname)
 
   async function refreshDashboard() {
     setRefreshing(true)

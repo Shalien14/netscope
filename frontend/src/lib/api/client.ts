@@ -16,6 +16,13 @@ const configuredBase = import.meta.env.VITE_API_BASE_URL?.trim()
 export const apiBaseUrl = (configuredBase || '/api/v1').replace(/\/+$/, '')
 const REQUEST_TIMEOUT_MS = 12_000
 
+function hasErrorName(error: unknown, name: string): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'name' in error
+    && (error as { name?: unknown }).name === name
+}
+
 export async function apiGet<T>(
   path: string,
   options: { signal?: AbortSignal } = {},
@@ -33,10 +40,10 @@ export async function apiGet<T>(
       signal,
     })
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'TimeoutError') {
+    if (hasErrorName(error, 'TimeoutError')) {
       throw new ApiRequestError('The API request timed out. Try again.', 0, 'TIMEOUT')
     }
-    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    if (hasErrorName(error, 'AbortError')) throw error
     throw new ApiRequestError('The NetScope API could not be reached.', 0, 'API_UNAVAILABLE')
   }
 
@@ -47,12 +54,16 @@ export async function apiGet<T>(
     } catch {
       // The response may be empty or not JSON; status remains sufficient context.
     }
-    throw new ApiRequestError(
-      payload.message || `The API request failed (${response.status}).`,
-      response.status,
-      payload.code,
-    )
+    const message = typeof payload.message === 'string' && payload.message.trim()
+      ? payload.message
+      : `The API request failed (${response.status}).`
+    const code = typeof payload.code === 'string' ? payload.code : undefined
+    throw new ApiRequestError(message, response.status, code)
   }
 
-  return (await response.json()) as T
+  try {
+    return (await response.json()) as T
+  } catch {
+    throw new ApiRequestError('The API returned an invalid response.', response.status, 'INVALID_RESPONSE')
+  }
 }

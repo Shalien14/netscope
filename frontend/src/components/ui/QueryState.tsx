@@ -1,4 +1,5 @@
-import { AlertCircle, LoaderCircle, RefreshCw } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { AlertCircle, FilterX, LoaderCircle, RefreshCw } from 'lucide-react'
 
 export function LoadingState({ label = 'Loading network data' }: { label?: string }) {
   return (
@@ -30,6 +31,44 @@ export function ErrorState({
   )
 }
 
-export function EmptyState({ title, detail }: { title: string; detail: string }) {
-  return <div className="empty-state"><span className="empty-mark" aria-hidden="true">—</span><strong>{title}</strong><p>{detail}</p></div>
+export function EmptyState({
+  title,
+  detail,
+  action,
+}: {
+  title: string
+  detail: string
+  action?: ReactNode
+}) {
+  return (
+    <div className="empty-state">
+      <span className="empty-mark" aria-hidden="true">—</span>
+      <strong>{title}</strong>
+      <p>{detail}</p>
+      {action && <div className="empty-state-action">{action}</div>}
+    </div>
+  )
+}
+
+export function EmptyFilterState({
+  title = 'No matching results',
+  detail = 'No records match the current search or filters.',
+  onClear,
+  clearLabel = 'Clear filters',
+}: {
+  title?: string
+  detail?: string
+  onClear: () => void
+  clearLabel?: string
+}) {
+  return (
+    <div className="empty-filter-state">
+      <FilterX size={20} aria-hidden="true" />
+      <EmptyState
+        title={title}
+        detail={detail}
+        action={<button className="secondary-button" onClick={onClear}>{clearLabel}</button>}
+      />
+    </div>
+  )
 }
