@@ -10,7 +10,11 @@ import com.netscope.monitoring.DeviceMonitoringSnapshot;
 import com.netscope.monitoring.DiagnosticHistoryRepository;
 import com.netscope.monitoring.NetworkHealthHistoryRepository;
 import com.netscope.monitoring.NetworkHealthReport;
+import com.netscope.collector.TrafficCollectorRuntime;
 import com.netscope.monitoring.StoredDiagnosticReport;
+import com.netscope.traffic.TrafficAccountingConfiguration;
+import com.netscope.traffic.TrafficBindingService;
+import com.netscope.traffic.TrafficQueryService;
 
 import java.time.Instant;
 import java.util.List;
@@ -50,6 +54,18 @@ public interface NetScopeRuntime extends AutoCloseable {
     boolean sentinelEnabled();
 
     long monitoringIntervalSeconds();
+
+    /** Read-only traffic query facade backed by the traffic repository. */
+    TrafficQueryService trafficQueryService();
+
+    /** Time-bounded address binding management used by the runtime composition root. */
+    TrafficBindingService trafficBindingService();
+
+    /** Accounting configuration currently in effect. */
+    TrafficAccountingConfiguration trafficAccountingConfiguration();
+
+    /** Embedded local traffic collector, or {@code null} when traffic collection is disabled. */
+    TrafficCollectorRuntime trafficCollector();
 
     @Override
     void close();

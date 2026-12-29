@@ -16,6 +16,7 @@ const pageTitles: Record<string, PageHeading> = {
   '/': { title: 'Network overview', subtitle: 'A clear read on your local network.' },
   '/devices': { title: 'Devices', subtitle: 'Known devices and their current reachability.' },
   '/health': { title: 'Network health', subtitle: 'Connectivity, latency, and quality measurements.' },
+  '/traffic': { title: 'Traffic intelligence', subtitle: 'Measured usage, rates, attribution, and source health.' },
   '/sentinel': { title: 'Sentinel', subtitle: 'Explainable network diagnostics and evidence.' },
   '/history': { title: 'History', subtitle: 'Persisted health snapshots and diagnostic reports.' },
   '/settings': { title: 'Settings', subtitle: 'Dashboard connection preferences.' },

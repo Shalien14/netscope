@@ -10,6 +10,15 @@ import type {
   NetworkInterfaceResponse,
   SubnetResponse,
   SystemResponse,
+  TrafficDeviceUsageDetail,
+  TrafficDeviceUsageListResponse,
+  TrafficHistoryResolution,
+  TrafficHistoryResponse,
+  TrafficPeriod,
+  TrafficRatesResponse,
+  TrafficSourcesResponse,
+  TrafficUnattributedResponse,
+  TrafficUsageSummary,
 } from '../../types/api'
 
 const FRESH_FOR = 20_000
@@ -51,6 +60,28 @@ export const queryKeys = {
   diagnosticHistory: (limit: number = DEFAULT_HISTORY_LIMIT) =>
     ['diagnostics', 'history', normalizeHistoryLimit(limit)] as const,
   diagnostic: (id: number) => ['diagnostics', 'detail', id] as const,
+  trafficSummary: (period: TrafficPeriod = 'day') => ['traffic', 'summary', period] as const,
+  trafficRates: ['traffic', 'rates'] as const,
+  trafficDevices: (period: TrafficPeriod, limit: number, sort: 'total' | 'upload' | 'download') =>
+    ['traffic', 'devices', period, limit, sort] as const,
+  trafficDeviceUsage: (deviceId: string, period: TrafficPeriod) =>
+    ['traffic', 'device-usage', deviceId, period] as const,
+  trafficHistory: (params: {
+    resolution: TrafficHistoryResolution
+    from?: string
+    to?: string
+    deviceId?: string
+  }) => ['traffic', 'history', params.resolution, params.from ?? '', params.to ?? '', params.deviceId ?? ''] as const,
+  trafficUnattributed: (period: TrafficPeriod = 'day') => ['traffic', 'unattributed', period] as const,
+  trafficSources: ['traffic', 'sources'] as const,
+}
+
+export const TRAFFIC_MIN_LIMIT = 1
+export const TRAFFIC_MAX_LIMIT = 100
+
+export function normalizeTrafficLimit(limit: number = 10): number {
+  if (!Number.isFinite(limit)) return 10
+  return Math.min(TRAFFIC_MAX_LIMIT, Math.max(TRAFFIC_MIN_LIMIT, Math.trunc(limit)))
 }
 
 export const systemQuery = () => queryOptions({
@@ -131,4 +162,80 @@ export const diagnosticQuery = (id: number) => queryOptions({
   staleTime: FRESH_FOR,
   retry: retryQuery,
   enabled: Number.isInteger(id) && id > 0,
+})
+
+export const trafficSummaryQuery = (period: TrafficPeriod = 'day') => queryOptions({
+  queryKey: queryKeys.trafficSummary(period),
+  queryFn: ({ signal }) => apiGet<TrafficUsageSummary>(`traffic/summary?period=${period}`, { signal }),
+  staleTime: 15_000,
+  refetchInterval: 30_000,
+  retry: retryQuery,
+})
+
+export const trafficRatesQuery = () => queryOptions({
+  queryKey: queryKeys.trafficRates,
+  queryFn: ({ signal }) => apiGet<TrafficRatesResponse>('traffic/rates', { signal }),
+  staleTime: 5_000,
+  refetchInterval: 10_000,
+  retry: retryQuery,
+})
+
+export const trafficDevicesQuery = (
+  period: TrafficPeriod = 'day',
+  limit: number = 10,
+  sort: 'total' | 'upload' | 'download' = 'total',
+) => {
+  const normalizedLimit = normalizeTrafficLimit(limit)
+  return queryOptions({
+    queryKey: queryKeys.trafficDevices(period, normalizedLimit, sort),
+    queryFn: ({ signal }) => apiGet<TrafficDeviceUsageListResponse>(
+      `traffic/devices?period=${period}&limit=${normalizedLimit}&sort=${sort}`, { signal }),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: retryQuery,
+  })
+}
+
+export const trafficDeviceUsageQuery = (deviceId: string, period: TrafficPeriod = 'day') => queryOptions({
+  queryKey: queryKeys.trafficDeviceUsage(deviceId, period),
+  queryFn: ({ signal }) => apiGet<TrafficDeviceUsageDetail>(
+    `traffic/devices/${encodeURIComponent(deviceId)}/usage?period=${period}`, { signal }),
+  staleTime: 15_000,
+  retry: retryQuery,
+  enabled: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(deviceId),
+})
+
+export const trafficHistoryQuery = (params: {
+  resolution: TrafficHistoryResolution
+  from?: string
+  to?: string
+  deviceId?: string
+}) => {
+  const search = new URLSearchParams({ resolution: params.resolution })
+  if (params.from) search.set('from', params.from)
+  if (params.to) search.set('to', params.to)
+  if (params.deviceId) search.set('deviceId', params.deviceId)
+  return queryOptions({
+    queryKey: queryKeys.trafficHistory(params),
+    queryFn: ({ signal }) => apiGet<TrafficHistoryResponse>(`traffic/history?${search.toString()}`, { signal }),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    retry: retryQuery,
+  })
+}
+
+export const trafficUnattributedQuery = (period: TrafficPeriod = 'day') => queryOptions({
+  queryKey: queryKeys.trafficUnattributed(period),
+  queryFn: ({ signal }) => apiGet<TrafficUnattributedResponse>(`traffic/unattributed?period=${period}`, { signal }),
+  staleTime: 15_000,
+  refetchInterval: 30_000,
+  retry: retryQuery,
+})
+
+export const trafficSourcesQuery = () => queryOptions({
+  queryKey: queryKeys.trafficSources,
+  queryFn: ({ signal }) => apiGet<TrafficSourcesResponse>('traffic/sources', { signal }),
+  staleTime: 15_000,
+  refetchInterval: 30_000,
+  retry: retryQuery,
 })

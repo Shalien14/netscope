@@ -11,6 +11,11 @@ import com.netscope.core.model.GatewayInfo;
 import com.netscope.core.model.HostProbeResult;
 import com.netscope.core.model.LocalSubnet;
 import com.netscope.core.model.NetworkInterfaceInfo;
+import com.netscope.collector.CollectorConfiguration;
+import com.netscope.collector.LocalInProcessBatchSink;
+import com.netscope.collector.NftablesCounterBinding;
+import com.netscope.collector.TrafficCollectorRuntime;
+import com.netscope.collector.TrafficSourceAdapter;
 import com.netscope.monitoring.DiagnosticHistoryRepository;
 import com.netscope.monitoring.MonitoringConfiguration;
 import com.netscope.monitoring.NetworkHealthConfiguration;
@@ -29,9 +34,16 @@ import com.netscope.storage.DatabaseInitializer;
 import com.netscope.storage.SqliteDeviceRegistry;
 import com.netscope.storage.SqliteDiagnosticHistoryRepository;
 import com.netscope.storage.SqliteNetworkHealthHistoryRepository;
+import com.netscope.storage.SqliteTrafficRepository;
+import com.netscope.traffic.TrafficAccountingConfiguration;
+import com.netscope.traffic.TrafficAccountingService;
+import com.netscope.traffic.TrafficBindingService;
+import com.netscope.traffic.TrafficDeviceIdentity;
+import com.netscope.traffic.TrafficQueryService;
 
 import java.io.IOException;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -136,6 +148,50 @@ public final class NetScopeRuntimeFactory {
             }
         }
 
+        SqliteTrafficRepository trafficRepository = new SqliteTrafficRepository(databaseInitializer);
+        CollectorConfiguration collectorConfiguration = CollectorConfiguration.fromSystemProperties();
+        TrafficAccountingConfiguration trafficAccountingConfiguration =
+                collectorConfiguration.accountingConfiguration();
+        TrafficAccountingService trafficAccountingService = new TrafficAccountingService(
+                trafficRepository, trafficAccountingConfiguration);
+        TrafficBindingService trafficBindingService = new TrafficBindingService(trafficRepository);
+        TrafficQueryService trafficQueryService = new TrafficQueryService(
+                trafficRepository, trafficAccountingConfiguration, Clock.systemUTC());
+        TrafficCollectorRuntime trafficCollector = null;
+        if (collectorConfiguration.enabled()) {
+            try {
+                Instant bindingSessionStart = Instant.now();
+                trafficBindingService.beginSession(bindingSessionStart);
+                List<TrafficDeviceIdentity> identities = deviceRegistry.getAllDevices().stream()
+                        .map(device -> new TrafficDeviceIdentity(
+                                device.id(), device.macAddress(), device.ipAddresses()))
+                        .toList();
+                trafficBindingService.registerDiscoveredDevices(identities, bindingSessionStart);
+                for (NftablesCounterBinding binding : collectorConfiguration.nftablesBindings()) {
+                    if (binding.deviceId() != null) {
+                        trafficBindingService.registerStaticBinding(
+                                binding.deviceId(), binding.ipAddress(), binding.macAddress(),
+                                "nftables-config:" + binding.counterName(), bindingSessionStart);
+                    }
+                }
+                List<TrafficSourceAdapter> adapters =
+                        TrafficCollectorRuntime.platformAdapters(collectorConfiguration);
+                trafficCollector = new TrafficCollectorRuntime(collectorConfiguration, adapters,
+                        new LocalInProcessBatchSink(trafficAccountingService));
+                trafficCollector.start();
+                LOGGER.info("Traffic collector started: interval=" + collectorConfiguration.interval()
+                        + ", adapters=" + adapters.stream()
+                        .map(adapter -> adapter.source().sourceId()).toList());
+            } catch (RuntimeException exception) {
+                LOGGER.log(Level.SEVERE, "Traffic collector could not be started; traffic accounting "
+                        + "will report sources as unavailable", exception);
+                if (trafficCollector != null) {
+                    trafficCollector.closeQuietly();
+                    trafficCollector = null;
+                }
+            }
+        }
+
         MonitoringConfiguration monitoringConfiguration = MonitoringConfiguration.fromSystemProperties();
         InProcessNetScopeEventHub eventHub = new InProcessNetScopeEventHub();
         NetworkMonitoringService monitoringService = new NetworkMonitoringService(
@@ -158,7 +214,8 @@ public final class NetScopeRuntimeFactory {
                 deviceRegistry, monitoringService, eventHub, Optional.of(healthReport),
                 persistedHealthId == null ? OptionalLong.empty() : OptionalLong.of(persistedHealthId),
                 healthHistory, diagnosticHistory, previousDiagnostic,
-                sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds());
+                sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds(),
+                trafficQueryService, trafficBindingService, trafficAccountingConfiguration, trafficCollector);
     }
 
     private record RuntimeImpl(
@@ -177,7 +234,11 @@ public final class NetScopeRuntimeFactory {
             DiagnosticHistoryRepository diagnosticHistoryRepository,
             Optional<StoredDiagnosticReport> previousDiagnosticReport,
             boolean sentinelEnabled,
-            long monitoringIntervalSeconds
+            long monitoringIntervalSeconds,
+            TrafficQueryService trafficQueryService,
+            TrafficBindingService trafficBindingService,
+            TrafficAccountingConfiguration trafficAccountingConfiguration,
+            TrafficCollectorRuntime trafficCollector
     ) implements NetScopeRuntime {
         private RuntimeImpl {
             networkInterfaces = List.copyOf(networkInterfaces);
@@ -190,11 +251,23 @@ public final class NetScopeRuntimeFactory {
             return monitoringService.getMonitoringSnapshot();
         }
         @Override public InProcessNetScopeEventHub eventHub() { return eventHub; }
+        @Override public TrafficQueryService trafficQueryService() { return trafficQueryService; }
+        @Override public TrafficBindingService trafficBindingService() { return trafficBindingService; }
+        @Override public TrafficAccountingConfiguration trafficAccountingConfiguration() {
+            return trafficAccountingConfiguration;
+        }
+        @Override public TrafficCollectorRuntime trafficCollector() { return trafficCollector; }
         @Override public void close() {
             try {
-                monitoringService.close();
+                if (trafficCollector != null) {
+                    trafficCollector.close();
+                }
             } finally {
-                eventHub.close();
+                try {
+                    monitoringService.close();
+                } finally {
+                    eventHub.close();
+                }
             }
         }
     }

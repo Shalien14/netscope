@@ -12,6 +12,12 @@ import type {
   SubnetResponse,
   SystemResponse,
   GatewayResponse,
+  TrafficDeviceUsageListResponse,
+  TrafficHistoryResponse,
+  TrafficRatesResponse,
+  TrafficSourcesResponse,
+  TrafficUnattributedResponse,
+  TrafficUsageSummary,
 } from '../../src/types/api'
 
 export type ApiRouteName =
@@ -25,6 +31,12 @@ export type ApiRouteName =
   | 'diagnostics'
   | 'diagnosticHistory'
   | 'diagnosticDetail'
+  | 'trafficSummary'
+  | 'trafficRates'
+  | 'trafficDevices'
+  | 'trafficHistory'
+  | 'trafficUnattributed'
+  | 'trafficSources'
 
 export interface ApiData {
   system: SystemResponse
@@ -37,6 +49,12 @@ export interface ApiData {
   diagnostics: DiagnosticReportResponse
   diagnosticHistory: DiagnosticHistoryResponse
   diagnosticDetail: DiagnosticReportResponse
+  trafficSummary: TrafficUsageSummary
+  trafficRates: TrafficRatesResponse
+  trafficDevices: TrafficDeviceUsageListResponse
+  trafficHistory: TrafficHistoryResponse
+  trafficUnattributed: TrafficUnattributedResponse
+  trafficSources: TrafficSourcesResponse
 }
 
 export interface MockContext {
@@ -328,6 +346,29 @@ export function buildApiData(now: number = Date.now()): ApiData {
     diagnostics: latestReport,
     diagnosticHistory: { limit: 20, count: 3, reports: [latestReport, olderReport, oldestReport] },
     diagnosticDetail: latestReport,
+    trafficSummary: {
+      generatedAt: latestTs,
+      period: 'day',
+      window: { from: oldestTs, toInclusive: latestTs },
+      hostTraffic: { valueKind: 'MEASURED', uploadBytes: 4096, downloadBytes: 8192, measurementCount: 2, lastMeasuredAt: latestTs, stale: false },
+      networkTotal: { valueKind: 'UNSUPPORTED', measurementCount: 0, stale: false, detail: 'No network-total source is configured.' },
+      perDevice: { valueKind: 'UNSUPPORTED', measurementCount: 0, stale: false, detail: 'Host interface counters cannot identify devices.' },
+      unattributed: { valueKind: 'UNATTRIBUTED', measurementCount: 0, stale: false, detail: 'No unattributed traffic was recorded.' },
+    },
+    trafficRates: {
+      generatedAt: latestTs,
+      staleAfterSeconds: 30,
+      scopes: [
+        { scope: 'HOST_TRAFFIC', valueKind: 'MEASURED', uploadBytesPerSecond: 512, downloadBytesPerSecond: 1024, stale: false, sourceIds: ['macos-netstat'] },
+        { scope: 'NETWORK_TOTAL', valueKind: 'UNSUPPORTED', stale: false, detail: 'No network-total source is configured.', sourceIds: [] },
+        { scope: 'DEVICE_ACCOUNTING', valueKind: 'UNSUPPORTED', stale: false, detail: 'Host interface counters cannot identify devices.', sourceIds: [] },
+      ],
+      entities: [],
+    },
+    trafficDevices: { generatedAt: latestTs, period: 'day', window: { from: oldestTs, toInclusive: latestTs }, sort: 'total', limit: 10, count: 0, devices: [] },
+    trafficHistory: { generatedAt: latestTs, resolution: 'hour', window: { from: oldestTs, toInclusive: latestTs }, scope: 'HOST_TRAFFIC', valueKind: 'MEASURED', detail: 'No measured traffic in this range.', bucketCount: 0, buckets: [] },
+    trafficUnattributed: { generatedAt: latestTs, period: 'day', window: { from: oldestTs, toInclusive: latestTs }, valueKind: 'UNATTRIBUTED', measurementCount: 0, stale: false, detail: 'No unattributed traffic was recorded.', byReason: [], bySource: [] },
+    trafficSources: { generatedAt: latestTs, count: 1, sources: [{ sourceId: 'macos-netstat', type: 'MACOS_INTERFACE', scope: 'HOST_TRAFFIC', displayName: 'macOS interface counters', capabilities: { perDevice: false, directional: true, ipv6: true, cumulativeCounters: true, requiresElevatedPrivileges: false }, health: { status: 'ACTIVE', lastAttemptAt: latestTs, lastSuccessAt: latestTs }, firstSeenAt: latestTs, lastSeenAt: latestTs }] },
   }
 }
 
@@ -341,6 +382,12 @@ const ROUTE_BY_PATH: Record<string, ApiRouteName> = {
   'health/history': 'healthHistory',
   diagnostics: 'diagnostics',
   'diagnostics/history': 'diagnosticHistory',
+  'traffic/summary': 'trafficSummary',
+  'traffic/rates': 'trafficRates',
+  'traffic/devices': 'trafficDevices',
+  'traffic/history': 'trafficHistory',
+  'traffic/unattributed': 'trafficUnattributed',
+  'traffic/sources': 'trafficSources',
 }
 
 function capHistory<T>(items: T[], url: URL, defaultLimit: number) {

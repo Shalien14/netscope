@@ -12,6 +12,8 @@
 
     <modules>
         <module>netscope-core</module>
+        <module>netscope-traffic</module>
+        <module>netscope-collector</module>
         <module>netscope-discovery</module>
         <module>netscope-storage</module>
         <module>netscope-monitoring</module>

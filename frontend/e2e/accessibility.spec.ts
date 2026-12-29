@@ -27,6 +27,13 @@ const targets: Array<{ path: string; ready: (page: Page) => Promise<void> }> = [
     },
   },
   {
+    path: '/traffic',
+    ready: async (page) => {
+      await expect(page.getByRole('heading', { level: 2, name: 'Current rates' })).toBeVisible()
+      await expect(page.getByText('Traffic sources')).toBeVisible()
+    },
+  },
+  {
     path: '/sentinel',
     ready: async (page) => {
       await expect(page.getByRole('heading', { level: 3, name: 'Possible upstream issue' })).toBeVisible()

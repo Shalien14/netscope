@@ -8,6 +8,7 @@ import com.netscope.core.model.GatewayInfo;
 import com.netscope.core.model.HostProbeResult;
 import com.netscope.core.model.LocalSubnet;
 import com.netscope.core.model.NetworkInterfaceInfo;
+import com.netscope.collector.TrafficCollectorRuntime;
 import com.netscope.discovery.InProcessNetScopeEventHub;
 import com.netscope.discovery.NetScopeRuntime;
 import com.netscope.monitoring.DeviceMonitoringSnapshot;
@@ -18,6 +19,9 @@ import com.netscope.monitoring.NetworkHealthHistoryRepository;
 import com.netscope.monitoring.NetworkHealthReport;
 import com.netscope.monitoring.SentinelReportPublishedEvent;
 import com.netscope.monitoring.StoredDiagnosticReport;
+import com.netscope.traffic.TrafficAccountingConfiguration;
+import com.netscope.traffic.TrafficBindingService;
+import com.netscope.traffic.TrafficQueryService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -426,5 +430,15 @@ class EventStreamEmbeddedServerTest {
         }
         @Override public boolean sentinelEnabled() { return true; }
         @Override public long monitoringIntervalSeconds() { return 30L; }
+        @Override public TrafficQueryService trafficQueryService() {
+            throw new UnsupportedOperationException("Not used in this test");
+        }
+        @Override public TrafficBindingService trafficBindingService() {
+            throw new UnsupportedOperationException("Not used in this test");
+        }
+        @Override public TrafficAccountingConfiguration trafficAccountingConfiguration() {
+            throw new UnsupportedOperationException("Not used in this test");
+        }
+        @Override public TrafficCollectorRuntime trafficCollector() { return null; }
     }
 }

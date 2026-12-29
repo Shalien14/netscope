@@ -30,6 +30,7 @@ test.describe('primary navigation', () => {
     const stops: Array<{ label: string; path: string; heading: string; readyText: string }> = [
       { label: 'Devices', path: '/devices', heading: 'Devices', readyText: 'Device inventory' },
       { label: 'Network Health', path: '/health', heading: 'Network health', readyText: 'Chart data tables' },
+      { label: 'Traffic', path: '/traffic', heading: 'Traffic intelligence', readyText: 'Traffic summaries' },
       { label: 'Sentinel', path: '/sentinel', heading: 'Sentinel', readyText: 'Latest report' },
       { label: 'History', path: '/history', heading: 'History', readyText: 'History timeline' },
       { label: 'Settings', path: '/settings', heading: 'Settings', readyText: 'Dashboard connection settings' },

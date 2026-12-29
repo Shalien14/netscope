@@ -17,6 +17,8 @@ const SentinelDetailPage = lazy(() =>
   import('../features/sentinel/SentinelDetailPage').then((module) => ({ default: module.SentinelDetailPage })))
 const HistoryPage = lazy(() =>
   import('../features/history/HistoryPage').then((module) => ({ default: module.HistoryPage })))
+const TrafficPage = lazy(() =>
+  import('../features/traffic/TrafficPage').then((module) => ({ default: module.TrafficPage })))
 const FeaturePlaceholder = lazy(() =>
   import('../features/overview/FeaturePlaceholder').then((module) => ({ default: module.FeaturePlaceholder })))
 
@@ -27,6 +29,7 @@ export const appRoutes: RouteObject[] = [
       { index: true, element: <OverviewPage /> },
       { path: 'devices', element: <DevicesPage /> },
       { path: 'health', element: <HealthPage /> },
+      { path: 'traffic', element: <TrafficPage /> },
       { path: 'sentinel', element: <SentinelPage /> },
       { path: 'sentinel/:reportId', element: <SentinelDetailPage /> },
       { path: 'history', element: <HistoryPage /> },

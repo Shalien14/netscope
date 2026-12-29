@@ -8,6 +8,28 @@ export function formatTime(value?: string, options: Intl.DateTimeFormatOptions =
   return new Intl.DateTimeFormat(undefined, options).format(date)
 }
 
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const
+
+/** Formats an exact byte count with binary units. Missing values are never shown as zero. */
+export function formatBytes(value?: number, digits = 1): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 'Unavailable'
+  if (value < 1024) return `${Math.round(value)} B`
+  let scaled = value
+  let unitIndex = 0
+  while (scaled >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
+    scaled /= 1024
+    unitIndex += 1
+  }
+  const rounded = scaled >= 100 ? scaled.toFixed(0) : scaled.toFixed(digits)
+  return `${rounded} ${BYTE_UNITS[unitIndex]}`
+}
+
+/** Formats a bytes-per-second rate. Missing values are never shown as zero. */
+export function formatRate(value?: number): string {
+  const bytes = formatBytes(value)
+  return bytes === 'Unavailable' ? bytes : `${bytes}/s`
+}
+
 export function formatMetric(value: number | undefined, suffix: string, digits = 1): string {
   return typeof value === 'number' && Number.isFinite(value)
     ? `${value.toFixed(digits)}${suffix}`

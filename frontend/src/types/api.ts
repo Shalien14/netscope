@@ -142,3 +142,180 @@ export interface ApiErrorResponse {
   message: string
   timestamp: string
 }
+
+export type TrafficValueKind = 'MEASURED' | 'ESTIMATED' | 'UNATTRIBUTED' | 'UNSUPPORTED' | string
+export type TrafficPeriod = 'day' | 'week' | 'month' | 'total'
+export type TrafficHistoryResolution = 'hour' | 'day'
+export type TrafficSourceScope = 'HOST_TRAFFIC' | 'NETWORK_TOTAL' | 'DEVICE_ACCOUNTING' | string
+export type TrafficMeasurementScope = 'HOST_TRAFFIC' | 'NETWORK_TOTAL' | 'DEVICE' | 'UNATTRIBUTED' | string
+export type TrafficSourceStatus = 'ACTIVE' | 'UNAVAILABLE' | 'UNSUPPORTED' | string
+
+export interface TrafficTimeWindow {
+  from: string
+  toInclusive: string
+}
+
+export interface TrafficUsageTotals {
+  valueKind: TrafficValueKind
+  uploadBytes?: number
+  downloadBytes?: number
+  measurementCount: number
+  lastMeasuredAt?: string
+  stale: boolean
+  detail?: string
+}
+
+export interface TrafficUsageSummary {
+  generatedAt: string
+  period: TrafficPeriod | string
+  window: TrafficTimeWindow
+  hostTraffic: TrafficUsageTotals
+  networkTotal: TrafficUsageTotals
+  perDevice: TrafficUsageTotals
+  unattributed: TrafficUsageTotals
+}
+
+export interface TrafficScopeRate {
+  scope: TrafficSourceScope
+  valueKind: TrafficValueKind
+  uploadBytesPerSecond?: number
+  downloadBytesPerSecond?: number
+  stale: boolean
+  detail?: string
+  sourceIds: string[]
+}
+
+export interface TrafficRate {
+  sourceId: string
+  entityId: string
+  scope: TrafficMeasurementScope
+  deviceId?: string
+  valueKind: TrafficValueKind
+  confidence: string
+  uploadBytesPerSecond?: number
+  downloadBytesPerSecond?: number
+  intervalStart: string
+  intervalEnd: string
+  durationNanos: number
+  computedAt: string
+  stale: boolean
+}
+
+export interface TrafficRatesResponse {
+  generatedAt: string
+  staleAfterSeconds: number
+  scopes: TrafficScopeRate[]
+  entities: TrafficRate[]
+}
+
+export interface TrafficDeviceUsage {
+  deviceId: string
+  uploadBytes?: number
+  downloadBytes?: number
+  measurementCount: number
+  lastMeasuredAt?: string
+  attributionMethod?: string
+  confidence?: string
+  sourceId?: string
+}
+
+export interface TrafficDeviceUsageListResponse {
+  generatedAt: string
+  period: TrafficPeriod
+  window: TrafficTimeWindow
+  sort: 'total' | 'upload' | 'download'
+  limit: number
+  count: number
+  devices: TrafficDeviceUsage[]
+}
+
+export interface TrafficDeviceUsageDetail {
+  deviceId: string
+  period: TrafficPeriod
+  window: TrafficTimeWindow
+  valueKind: TrafficValueKind
+  uploadBytes?: number
+  downloadBytes?: number
+  measurementCount: number
+  lastMeasuredAt?: string
+  stale: boolean
+  attributionMethod?: string
+  confidence?: string
+  detail?: string
+}
+
+export interface TrafficHistoryBucket {
+  bucketStart: string
+  valueKind: TrafficValueKind
+  uploadBytes?: number
+  downloadBytes?: number
+  measurementCount: number
+}
+
+export interface TrafficHistoryResponse {
+  generatedAt: string
+  resolution: TrafficHistoryResolution
+  window: TrafficTimeWindow
+  scope: TrafficMeasurementScope
+  deviceId?: string
+  valueKind: TrafficValueKind
+  detail?: string
+  bucketCount: number
+  buckets: TrafficHistoryBucket[]
+}
+
+export interface TrafficUnattributedBreakdown {
+  key: string
+  uploadBytes?: number
+  downloadBytes?: number
+  measurementCount: number
+}
+
+export interface TrafficUnattributedResponse {
+  generatedAt: string
+  period: TrafficPeriod
+  window: TrafficTimeWindow
+  valueKind: TrafficValueKind
+  uploadBytes?: number
+  downloadBytes?: number
+  measurementCount: number
+  lastMeasuredAt?: string
+  stale: boolean
+  detail?: string
+  byReason: TrafficUnattributedBreakdown[]
+  bySource: TrafficUnattributedBreakdown[]
+}
+
+export interface TrafficSourceCapabilities {
+  perDevice: boolean
+  directional: boolean
+  ipv6: boolean
+  cumulativeCounters: boolean
+  requiresElevatedPrivileges: boolean
+}
+
+export interface TrafficSourceHealth {
+  status: TrafficSourceStatus
+  detail?: string
+  lastAttemptAt: string
+  lastSuccessAt?: string
+}
+
+export interface TrafficSource {
+  sourceId: string
+  type: string
+  scope: TrafficSourceScope
+  displayName: string
+  platform?: string
+  description?: string
+  capabilities: TrafficSourceCapabilities
+  health: TrafficSourceHealth
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
+export interface TrafficSourcesResponse {
+  generatedAt: string
+  count: number
+  sources: TrafficSource[]
+}

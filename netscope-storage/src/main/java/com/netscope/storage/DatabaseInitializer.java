@@ -81,6 +81,76 @@ public final class DatabaseInitializer {
                     ")"
     );
 
+    /** Versioned, additive traffic schema. Never alters pre-existing device/health/Sentinel tables. */
+    public static final int TRAFFIC_SCHEMA_VERSION = 1;
+
+    private static final List<String> TRAFFIC_SCHEMA_V1 = List.of(
+            "CREATE TABLE IF NOT EXISTS traffic_sources (" +
+                    "source_id TEXT PRIMARY KEY NOT NULL, source_type TEXT NOT NULL, source_scope TEXT NOT NULL, " +
+                    "display_name TEXT NOT NULL, platform TEXT, description TEXT, " +
+                    "per_device INTEGER NOT NULL, directional INTEGER NOT NULL, ipv6 INTEGER NOT NULL, " +
+                    "cumulative_counters INTEGER NOT NULL, requires_elevated_privileges INTEGER NOT NULL, " +
+                    "status TEXT NOT NULL, detail TEXT, " +
+                    "last_attempt_at TEXT NOT NULL, last_attempt_epoch_second INTEGER NOT NULL, last_attempt_nano INTEGER NOT NULL, " +
+                    "last_success_at TEXT, last_success_epoch_second INTEGER, last_success_nano INTEGER, " +
+                    "first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL" +
+                    ")",
+            "CREATE TABLE IF NOT EXISTS traffic_address_bindings (" +
+                    "binding_id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                    "device_id TEXT NOT NULL, ip_address TEXT, mac_address TEXT, " +
+                    "attribution_method TEXT NOT NULL, confidence TEXT NOT NULL, " +
+                    "source_id TEXT NOT NULL, raw_identity TEXT, " +
+                    "valid_from TEXT NOT NULL, valid_from_epoch_second INTEGER NOT NULL, valid_from_nano INTEGER NOT NULL, " +
+                    "valid_until TEXT, valid_until_epoch_second INTEGER, valid_until_nano INTEGER" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_bindings_ip ON traffic_address_bindings(ip_address)",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_bindings_mac ON traffic_address_bindings(mac_address)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_traffic_bindings_identity ON traffic_address_bindings(" +
+                    "device_id, COALESCE(ip_address, ''), COALESCE(mac_address, ''), valid_from_epoch_second, valid_from_nano)",
+            "CREATE TABLE IF NOT EXISTS traffic_counter_checkpoints (" +
+                    "source_id TEXT NOT NULL, entity_id TEXT NOT NULL, " +
+                    "observed_at TEXT NOT NULL, observed_epoch_second INTEGER NOT NULL, observed_nano INTEGER NOT NULL, " +
+                    "monotonic_nanos INTEGER, rx_bytes INTEGER, tx_bytes INTEGER, " +
+                    "direction TEXT NOT NULL, counter_width TEXT NOT NULL, " +
+                    "ip_address TEXT, mac_address TEXT, configured_device_id TEXT, raw_identity TEXT, " +
+                    "updated_at TEXT NOT NULL, " +
+                    "PRIMARY KEY (source_id, entity_id)" +
+                    ")",
+            "CREATE TABLE IF NOT EXISTS traffic_interval_measurements (" +
+                    "measurement_key TEXT PRIMARY KEY NOT NULL, source_id TEXT NOT NULL, entity_id TEXT NOT NULL, " +
+                    "scope TEXT NOT NULL, device_id TEXT, value_kind TEXT NOT NULL, " +
+                    "attribution_method TEXT, confidence TEXT NOT NULL, " +
+                    "upload_bytes INTEGER, download_bytes INTEGER, " +
+                    "interval_start TEXT NOT NULL, interval_start_epoch_second INTEGER NOT NULL, interval_start_nano INTEGER NOT NULL, " +
+                    "interval_end TEXT NOT NULL, interval_end_epoch_second INTEGER NOT NULL, interval_end_nano INTEGER NOT NULL, " +
+                    "duration_nanos INTEGER NOT NULL, recorded_at TEXT NOT NULL, raw_identity TEXT" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_intervals_end ON traffic_interval_measurements(" +
+                    "interval_end_epoch_second DESC, interval_end_nano DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_intervals_scope_end ON traffic_interval_measurements(" +
+                    "scope, interval_end_epoch_second, interval_end_nano)",
+            "CREATE TABLE IF NOT EXISTS traffic_unattributed_measurements (" +
+                    "measurement_key TEXT PRIMARY KEY NOT NULL, source_id TEXT NOT NULL, entity_id TEXT NOT NULL, " +
+                    "raw_identity TEXT, reason TEXT NOT NULL, confidence TEXT NOT NULL, " +
+                    "upload_bytes INTEGER, download_bytes INTEGER, " +
+                    "interval_start TEXT NOT NULL, interval_start_epoch_second INTEGER NOT NULL, interval_start_nano INTEGER NOT NULL, " +
+                    "interval_end TEXT NOT NULL, interval_end_epoch_second INTEGER NOT NULL, interval_end_nano INTEGER NOT NULL, " +
+                    "duration_nanos INTEGER NOT NULL, recorded_at TEXT NOT NULL" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_unattributed_end ON traffic_unattributed_measurements(" +
+                    "interval_end_epoch_second, interval_end_nano)",
+            "CREATE TABLE IF NOT EXISTS traffic_hourly_rollups (" +
+                    "scope TEXT NOT NULL, device_id TEXT NOT NULL DEFAULT '', value_kind TEXT NOT NULL, " +
+                    "bucket_start TEXT NOT NULL, bucket_start_epoch_second INTEGER NOT NULL, " +
+                    "upload_bytes INTEGER, download_bytes INTEGER, measurement_count INTEGER NOT NULL, " +
+                    "last_measured_at TEXT NOT NULL, last_measured_epoch_second INTEGER NOT NULL, last_measured_nano INTEGER NOT NULL, " +
+                    "last_attribution_method TEXT, last_confidence TEXT, last_source_id TEXT, " +
+                    "PRIMARY KEY (scope, device_id, value_kind, bucket_start_epoch_second)" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_rollups_bucket ON traffic_hourly_rollups(" +
+                    "scope, bucket_start_epoch_second)"
+    );
+
     private final Path databasePath;
 
     public DatabaseInitializer() {
@@ -105,6 +175,48 @@ public final class DatabaseInitializer {
                     statement.execute();
                 }
             }
+            migrateTrafficSchema(connection);
+        }
+    }
+
+    /** Applies additive traffic migrations tracked by {@code PRAGMA user_version}. */
+    private void migrateTrafficSchema(Connection connection) throws SQLException {
+        int version = schemaVersion(connection);
+        if (version >= TRAFFIC_SCHEMA_VERSION) {
+            return;
+        }
+        boolean previousAutoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try {
+            for (String sql : TRAFFIC_SCHEMA_V1) {
+                try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                    statement.execute();
+                }
+            }
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "PRAGMA user_version = " + TRAFFIC_SCHEMA_VERSION)) {
+                statement.execute();
+            }
+            connection.commit();
+        } catch (SQLException exception) {
+            connection.rollback();
+            throw exception;
+        } finally {
+            connection.setAutoCommit(previousAutoCommit);
+        }
+    }
+
+    /** Current schema version stored in the SQLite database header. */
+    public int schemaVersion() throws SQLException {
+        try (Connection connection = getConnection()) {
+            return schemaVersion(connection);
+        }
+    }
+
+    private static int schemaVersion(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("PRAGMA user_version");
+             java.sql.ResultSet resultSet = statement.executeQuery()) {
+            return resultSet.next() ? resultSet.getInt(1) : 0;
         }
     }
 

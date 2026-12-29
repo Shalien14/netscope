@@ -30,6 +30,16 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <groupId>com.netscope</groupId>
+            <artifactId>netscope-traffic</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.netscope</groupId>
+            <artifactId>netscope-collector</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <version>5.11.4</version>

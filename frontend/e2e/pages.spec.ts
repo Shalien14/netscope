@@ -49,6 +49,14 @@ const pageCases: PageCase[] = [
     },
   },
   {
+    path: '/traffic',
+    title: 'Traffic intelligence',
+    ready: async (page) => {
+      await expect(page.getByRole('heading', { level: 2, name: 'Current rates' })).toBeVisible()
+      await expect(page.getByText('Host interface counters cannot identify devices.').first()).toBeVisible()
+    },
+  },
+  {
     path: '/sentinel',
     title: 'Sentinel',
     ready: async (page) => {

@@ -10,6 +10,7 @@ import {
   Network,
   Settings2,
   ShieldAlert,
+  Waypoints,
   X,
 } from 'lucide-react'
 import { cx } from '../../lib/utils/format'
@@ -20,6 +21,7 @@ const navigation = [
   { label: 'Overview', path: '/', icon: CircleGauge },
   { label: 'Devices', path: '/devices', icon: Cpu },
   { label: 'Network Health', path: '/health', icon: ChartNoAxesCombined },
+  { label: 'Traffic', path: '/traffic', icon: Waypoints },
   { label: 'Sentinel', path: '/sentinel', icon: ShieldAlert },
   { label: 'History', path: '/history', icon: Clock3 },
   { label: 'Settings', path: '/settings', icon: Settings2 },
