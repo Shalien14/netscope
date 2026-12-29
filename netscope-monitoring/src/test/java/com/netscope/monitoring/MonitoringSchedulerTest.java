@@ -56,6 +56,27 @@ class MonitoringSchedulerTest {
     }
 
     @Test
+    void repeatedStartDoesNotScheduleDuplicateMonitoringThreads() throws Exception {
+        CountDownLatch firstCycle = new CountDownLatch(1);
+        MonitoringScheduler scheduler = new MonitoringScheduler(() -> {
+            firstCycle.countDown();
+        }, Duration.ofMillis(20));
+
+        scheduler.start();
+        scheduler.start();
+        try {
+            assertTrue(firstCycle.await(1, TimeUnit.SECONDS));
+            long monitoringThreads = Thread.getAllStackTraces().keySet().stream()
+                    .filter(Thread::isAlive)
+                    .filter(thread -> thread.getName().equals("netscope-monitoring"))
+                    .count();
+            assertEquals(1, monitoringThreads);
+        } finally {
+            scheduler.shutdown();
+        }
+    }
+
+    @Test
     void runtimeExceptionDoesNotCancelFutureCycles() throws Exception {
         AtomicInteger runs = new AtomicInteger();
         CountDownLatch secondCycle = new CountDownLatch(1);

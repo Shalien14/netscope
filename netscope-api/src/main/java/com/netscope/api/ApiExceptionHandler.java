@@ -2,6 +2,7 @@ package com.netscope.api;
 
 import com.netscope.api.dto.ApiErrorResponse;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -39,6 +40,20 @@ public class ApiExceptionHandler {
         return response(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "The request is invalid.");
     }
 
+    @ExceptionHandler(EventStreamAccessException.class)
+    public ResponseEntity<ApiErrorResponse> eventStreamAccessDenied(
+            EventStreamAccessException exception) {
+        return response(HttpStatus.FORBIDDEN, "EVENT_STREAM_UNAVAILABLE",
+                "Live event streaming is unavailable when remote API access is enabled.");
+    }
+
+    @ExceptionHandler(EventStreamUnavailableException.class)
+    public ResponseEntity<ApiErrorResponse> eventStreamUnavailable(
+            EventStreamUnavailableException exception) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, "EVENT_STREAM_UNAVAILABLE",
+                "Live event streaming is temporarily unavailable.");
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> unexpected(Exception exception) {
         LOGGER.log(Level.SEVERE, "Unhandled API request failure", exception);
@@ -47,6 +62,8 @@ public class ApiExceptionHandler {
     }
 
     private ResponseEntity<ApiErrorResponse> response(HttpStatus status, String code, String message) {
-        return ResponseEntity.status(status).body(new ApiErrorResponse(code, message, Instant.now()));
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new ApiErrorResponse(code, message, Instant.now()));
     }
 }

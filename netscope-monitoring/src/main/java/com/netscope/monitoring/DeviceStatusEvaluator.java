@@ -33,22 +33,20 @@ public final class DeviceStatusEvaluator {
                 : evaluation.status();
     }
 
-    public synchronized DeviceMonitoringStatus recordSuccess(UUID deviceId) {
+    public synchronized DeviceStatusUpdate recordSuccess(UUID deviceId) {
         Objects.requireNonNull(deviceId, "deviceId");
         DeviceMonitoringStatus status = new DeviceMonitoringStatus(DeviceStatus.ONLINE, 0);
-        record(deviceId, status);
-        return status;
+        return record(deviceId, status);
     }
 
-    public synchronized DeviceMonitoringStatus recordFailure(UUID deviceId) {
+    public synchronized DeviceStatusUpdate recordFailure(UUID deviceId) {
         Objects.requireNonNull(deviceId, "deviceId");
         int consecutiveFailures = getStatus(deviceId).consecutiveFailures() + 1;
         DeviceStatus status = consecutiveFailures >= consecutiveFailureThreshold
                 ? DeviceStatus.OFFLINE
                 : DeviceStatus.SUSPECTED_OFFLINE;
         DeviceMonitoringStatus updated = new DeviceMonitoringStatus(status, consecutiveFailures);
-        record(deviceId, updated);
-        return updated;
+        return record(deviceId, updated);
     }
 
     /** Returns an immutable copy of timestamped evaluations for all devices seen by this evaluator. */
@@ -56,11 +54,15 @@ public final class DeviceStatusEvaluator {
         return Map.copyOf(statuses);
     }
 
-    private void record(UUID deviceId, DeviceMonitoringStatus updated) {
+    private DeviceStatusUpdate record(UUID deviceId, DeviceMonitoringStatus updated) {
         Instant now = clock.instant();
         DeviceStatusEvaluation previous = statuses.get(deviceId);
+        DeviceStatus previousStatus = previous == null
+                ? DeviceStatus.UNKNOWN : previous.status().status();
         Instant changedAt = previous == null || previous.status().status() != updated.status()
                 ? now : previous.statusChangedAt();
         statuses.put(deviceId, new DeviceStatusEvaluation(updated, now, changedAt));
+        return new DeviceStatusUpdate(deviceId, previousStatus, updated.status(),
+                updated.consecutiveFailures(), now, changedAt);
     }
 }

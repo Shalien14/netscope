@@ -35,6 +35,8 @@ public interface NetScopeRuntime extends AutoCloseable {
 
     List<DeviceMonitoringSnapshot> monitoringSnapshot();
 
+    InProcessNetScopeEventHub eventHub();
+
     Optional<NetworkHealthReport> initialHealthReport();
 
     OptionalLong initialHealthSnapshotId();

@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { installEventSourceMock } from './events'
 import type {
   DeviceResponse,
   DiagnosticHistoryResponse,
@@ -366,6 +367,8 @@ function defaultBody(name: ApiRouteName, url: URL, data: ApiData): MockResponse 
  * tests can assert request counts (e.g. no duplicate requests on tab changes).
  */
 export async function installApiMock(page: Page, options: InstallApiMockOptions = {}): Promise<ApiMock> {
+  // The live stream is controlled in-browser so existing REST mocks stay deterministic.
+  await installEventSourceMock(page)
   const data = options.data ?? buildApiData()
   const requests: ApiRequestRecord[] = []
   const calls = new Map<ApiRouteName, number>()

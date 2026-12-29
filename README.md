@@ -153,11 +153,13 @@ var report = sentinel.analyze(healthSnapshot, networkMonitoringService.getMonito
 
 ### Sentinel limitations
 
-NetScope runs Sentinel once after the first completed monitoring cycle, when device statuses have timestamps. The initial health snapshot is combined with `NetworkMonitoringService.getMonitoringSnapshot()`. This uses the existing monitoring scheduler, so diagnostics cannot overlap and no second scheduler is introduced. The report is printed once per application run and appended to diagnostic history. A later application run loads and prints the prior report summary before saving its new report. A Sentinel analysis or persistence failure is logged and does not stop device monitoring. Device status remains in memory and is reevaluated after restart.
+NetScope runs Sentinel once after the first completed monitoring cycle, when device statuses have timestamps. It then runs Sentinel at most once after any later completed monitoring cycle in which at least one device actually changed status (for example `ONLINE → SUSPECTED_OFFLINE` or `SUSPECTED_OFFLINE → OFFLINE`); unchanged cycles never run Sentinel, and a cycle with several transitions still runs it only once. Both the initial health snapshot and `NetworkMonitoringService.getMonitoringSnapshot()` are supplied to each run. This uses the existing monitoring scheduler thread (`netscope-monitoring`), so diagnostics cannot overlap and no second scheduler is introduced. The initial startup health snapshot keeps its original measurement time; its evidence is subject to the same freshness rules as before, so once it is older than the configured maximum evidence age it is reported only in the informational freshness finding and never drives a current-failure diagnosis. Device monitoring evidence remains current because it is re-evaluated every cycle. A Sentinel analysis or persistence failure is logged and does not stop device monitoring. Device status remains in memory and is reevaluated after restart.
+
+Each completed Sentinel run is first persisted to diagnostic history. Only after successful persistence does NetScope publish a `sentinel.report.published` event carrying the persisted report ID and finding count, so consumers can fetch the report by ID. Execution or persistence failures publish no event. `diagnosticObserver` still receives only the first completed Sentinel result.
 
 `DiagnosticHistoryRepository` defines the storage-independent history API (`save`, `findLatest`, `findRecent`, and `findById`). `SqliteDiagnosticHistoryRepository` in `netscope-storage` stores reports, findings, and evidence in `diagnostic_reports`, `diagnostic_findings`, and `diagnostic_evidence`. Parent and child rows are saved in one transaction. Timestamps retain nanosecond precision; optional evidence timestamps remain absent when unavailable. Reads order reports newest first and preserve finding/evidence order. The schema is additive and uses the existing `CREATE TABLE IF NOT EXISTS` initialization strategy; it does not reset or rewrite device or health history.
 
-Sentinel runs once after the first device-monitoring cycle, so there is no diagnostic interval setting. Defaults enable Sentinel and set maximum evidence age to five minutes. Override these values with Java system properties:
+Sentinel is coordinated by completed device-monitoring cycles (first cycle and status-transition cycles), so there is no diagnostic interval setting. Defaults enable Sentinel and set maximum evidence age to five minutes. Override these values with Java system properties:
 
 | Property | Default | Meaning |
 | --- | --- | --- |
@@ -195,6 +197,7 @@ Available read-only endpoints:
 | `GET` | `/api/v1/diagnostics` | Latest persisted Sentinel report, including findings and evidence. |
 | `GET` | `/api/v1/diagnostics/history?limit=20` | Recent Sentinel reports, newest first (`limit` 1–100). |
 | `GET` | `/api/v1/diagnostics/{id}` | One Sentinel report by its positive database ID. |
+| `GET` | `/api/v1/events` | Local-mode server-sent event stream (`text/event-stream`); see below. |
 
 Interactive API documentation is available at `http://127.0.0.1:8080/swagger-ui/index.html`; the OpenAPI document is at `/v3/api-docs`. Documentation can be disabled with `NETSCOPE_API_OPENAPI_ENABLED=false`. Swagger and OpenAPI are protected by the same authentication policy as the API when remote access is enabled.
 
@@ -275,7 +278,47 @@ Diagnostic response example:
 }
 ```
 
-The initial discovery, active scan, health assessment, and first monitoring cycle complete as the runtime starts, before HTTP requests are served. Device monitoring remains on its existing 30-second schedule. The default listener is localhost-only and has no login prompt. CORS is disabled unless exact origins are configured; wildcard origins are rejected. CORS allows only GET and OPTIONS and the Accept, Authorization, and Content-Type headers.
+### Live event stream (SSE)
+
+`GET /api/v1/events` is a Spring MVC `SseEmitter` endpoint that streams live events produced by the in-process event hub. It is available in the default local mode and works with the browser's native `EventSource` without authentication, because the default listener is loopback-only.
+
+| SSE event name | Payload fields | When it is sent |
+| --- | --- | --- |
+| `device.status.changed` | `deviceId`, `previousStatus`, `currentStatus`, `consecutiveFailures`, `evaluatedAt` | A monitoring cycle records an actual device status transition. |
+| `sentinel.report.published` | `reportId`, `findingCount` | A Sentinel report was successfully persisted. |
+| `resync.required` | `reason` (`REPLAY_UNAVAILABLE`), `requestedLastEventId`, `oldestRetainedSequence`, `latestSequence` | The supplied `Last-Event-ID` cursor is no longer retained or is newer than the hub's latest sequence. |
+
+Every frame uses the hub's monotonic numeric sequence as its SSE `id` (the `resync.required` frame uses the latest hub sequence to reset the cursor) and carries a versioned JSON envelope as its `data`:
+
+```json
+{
+  "version": 1,
+  "type": "device.status.changed",
+  "sequence": 12,
+  "eventId": "6f1c0d3e-2b6a-4a0e-9e0e-6d2f7c9b1a11",
+  "occurredAt": "2026-12-01T10:16:03Z",
+  "payload": {
+    "deviceId": "2f1c0d3e-2b6a-4a0e-9e0e-6d2f7c9b1a11",
+    "previousStatus": "ONLINE",
+    "currentStatus": "SUSPECTED_OFFLINE",
+    "consecutiveFailures": 1,
+    "evaluatedAt": "2026-12-01T10:16:03Z"
+  }
+}
+```
+
+Behavior:
+
+- **Replay:** sending `Last-Event-ID: <sequence>` replays retained events after that cursor in sequence order before live events continue. The hub retains a bounded history (256 events by default); a stale cursor, or a cursor ahead of the hub, receives one explicit `resync.required` event instead of a partial or gapped replay. The client should discard event-derived cached state, refetch the REST resources it displays (`/api/v1/devices`, `/api/v1/health`, `/api/v1/diagnostics`, history endpoints as needed), and then continue consuming live events from the reset cursor.
+- **Heartbeats:** comment frames (`:heartbeat`) are sent roughly every 15 seconds by default to keep idle connections alive through proxies and browsers. The initial `:connected` comment flushes response headers promptly so native `EventSource` fires `open`.
+- **Connection handling:** delivery uses one shared bounded executor and one shared heartbeat timer rather than a scheduler per connection. Hub callbacks only enqueue into a bounded per-connection queue; they never write to the network, so the monitoring scheduler is not blocked by slow or disconnected clients. A connection is closed and its hub subscription released on client disconnect, send error, container async timeout (30 minutes by default), hub eviction of a slow subscriber, or server shutdown.
+- **Errors:** an invalid `Last-Event-ID` returns `400` JSON; a closed/unavailable hub returns `503` JSON. Error responses explicitly use `application/json` even when the request accepts `text/event-stream`.
+- **Security limitation (remote mode):** when `netscope.api.remote-access-enabled=true`, `/api/v1/events` is deliberately disabled. Native `EventSource` cannot send an `Authorization` header, so unauthenticated remote requests receive `401` and authenticated remote requests receive an explicit `403` JSON response (`EVENT_STREAM_UNAVAILABLE`); no authentication is weakened to make SSE work remotely. Remote deployments should use REST polling or a same-origin authenticated gateway/proxy, not this endpoint directly.
+- **CORS:** cross-origin preflights allow `GET`/`OPTIONS` and the `Accept`, `Authorization`, `Content-Type`, `Cache-Control`, and `Last-Event-ID` request headers for configured origins.
+- **Proxies and buffering:** the SSE response sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`. Reverse proxies must not buffer the response: for nginx disable `proxy_buffering` (and avoid gzip buffering for `text/event-stream`), for similar proxies disable response buffering/compression for this path, and make sure the proxy forwards the `Last-Event-ID` request header and does not impose a short read timeout. The bundled Vite dev proxy forwards `/api` to `http://127.0.0.1:8080` and streams this event-stream response without buffering or configuration changes; do not add compression middleware in front of `/api/v1/events`.
+- **Dashboard client:** the React dashboard consumes this stream with one shared native `EventSource`, coalesces event-driven query invalidations in a short bounded window, refetches authoritative REST data on reconnect/resync, and uses native reconnection rather than manual retry loops. The topbar live indicator is separate from API connectivity; in remote mode it shows Disconnected and REST polling remains the fallback. See `frontend/README.md` for details and limitations (health assessments remain startup-only and are not pushed as events).
+
+The initial discovery, active scan, health assessment, and first monitoring cycle complete as the runtime starts, before HTTP requests are served. Device monitoring remains on its existing 30-second schedule. The default listener is localhost-only and has no login prompt. CORS is disabled unless exact origins are configured; wildcard origins are rejected. CORS allows only GET and OPTIONS and the Accept, Authorization, Content-Type, Cache-Control, and Last-Event-ID headers.
 
 ### Remote deployment
 
@@ -292,7 +335,7 @@ mvn -pl netscope-api spring-boot:run \
   -Dspring-boot.run.arguments='--server.address=0.0.0.0 --server.ssl.enabled=true --server.ssl.key-store=file:/secure/path/netscope.p12 --server.ssl.key-store-password=... --server.ssl.key-store-type=PKCS12'
 ```
 
-The application refuses non-loopback binding if any of those requirements is missing. CORS origins must be explicit HTTP(S) scheme and host values without paths, credentials, query strings, or fragments. CORS is a browser policy; it does not replace authentication or TLS. No actuator or management endpoints are enabled.
+The application refuses non-loopback binding if any of those requirements is missing. CORS origins must be explicit HTTP(S) scheme and host values without paths, credentials, query strings, or fragments. CORS is a browser policy; it does not replace authentication or TLS. No actuator or management endpoints are enabled. The SSE endpoint `/api/v1/events` is intentionally unavailable when remote mode is enabled (authenticated requests receive `403`), because native `EventSource` cannot attach HTTP Basic credentials; see [Live event stream (SSE)](#live-event-stream-sse).
 
 ### API settings
 
@@ -306,6 +349,11 @@ The application refuses non-loopback binding if any of those requirements is mis
 | CORS origins, comma-separated | `NETSCOPE_API_CORS_ALLOWED_ORIGINS` / `netscope.api.cors.allowed-origins` | empty (CORS disabled) |
 | OpenAPI and Swagger | `NETSCOPE_API_OPENAPI_ENABLED` / `netscope.api.openapi.enabled` | `true` |
 | Health and diagnostic history limit | `limit` query parameter | `20`, range 1–100 |
+| SSE heartbeat interval | `NETSCOPE_API_SSE_HEARTBEAT_INTERVAL_MILLIS` / `netscope.api.sse.heartbeat-interval-millis` | `15000` ms |
+| SSE async connection timeout | `NETSCOPE_API_SSE_TIMEOUT_MILLIS` / `netscope.api.sse.timeout-millis` | `1800000` ms (30 min) |
+| SSE shared delivery threads | `NETSCOPE_API_SSE_DELIVERY_THREADS` / `netscope.api.sse.delivery-threads` | `4` |
+| SSE shared delivery queue capacity | `NETSCOPE_API_SSE_DELIVERY_QUEUE_CAPACITY` / `netscope.api.sse.delivery-queue-capacity` | `256` |
+| SSE per-connection outbound queue capacity | `NETSCOPE_API_SSE_CONNECTION_QUEUE_CAPACITY` / `netscope.api.sse.connection-queue-capacity` | `64` |
 
 For a React development server, set `NETSCOPE_API_CORS_ALLOWED_ORIGINS=http://localhost:3000` (or the actual exact origin used by the development server). With credentials enabled in remote mode, the configured origins remain explicit; wildcard values are rejected. Local API access does not require authentication because the listener is loopback-only. Remote mode requires HTTP Basic credentials, TLS, and explicit opt-in, and it protects API, OpenAPI, and Swagger requests. The API adds no management endpoints. Exposing network inventory on a LAN or public network reveals device names, addresses, and health state, so use a trusted TLS termination/deployment and strong managed credentials.
 
@@ -335,7 +383,14 @@ Batch 3 builds on those pages:
 - **Performance** — pages except the 404 route are lazy-loaded route chunks with an accessible `Loading page…` fallback. The main entry bundle dropped from ~422 kB to ~371 kB in the production build, with page chunks and Recharts loaded on demand.
 - **Testing** — expanded Vitest coverage and mocked-API Playwright browser tests at 1440×900, 768×1024, and 390×844, including loading/API-unavailable/404 states, history URL/back-forward behavior, freshness timers, chart tables, navigation keyboard behavior, lazy chunk loading, horizontal-overflow checks, console-error checks, and automated axe accessibility scans.
 
-Shared frontend infrastructure centralizes typed API access, parameterized query keys, normalized history limits, query factories, retry behavior (no retries for 404/other 4xx responses), diagnostic detail caching, timestamp/age formatting and freshness scheduling, and reusable search, filter, badge, confidence, evidence, detail-panel, measurement, and query-state components. Existing overview behavior is preserved.
+Feature 12 Batch 3 connects the dashboard to the live stream:
+
+- **Shared SSE client** — `NetScopeEventsProvider` under `QueryClientProvider` owns exactly one native `EventSource` per mounted app for `${apiBaseUrl}/events`, registers listeners once, cleans up on unmount, and is StrictMode-safe. It listens for `device.status.changed`, `sentinel.report.published`, and `resync.required` and validates the versioned JSON envelope (`version: 1`); malformed frames, unknown event types, mismatched envelopes, and unsupported versions are ignored without closing the stream.
+- **Targeted query updates** — device events invalidate device queries; Sentinel events invalidate latest diagnostics and all diagnostic history limits without invalidating immutable report detail; `resync.required` invalidates all cached queries and refetches active authoritative REST resources. Every successful open/reconnect invalidates the event-driven queries to recover missed changes, and bursts are coalesced in a short bounded 150 ms window. Existing REST polling remains the fallback.
+- **Status and recovery** — a compact accessible topbar chip shows Connecting/Connected/Reconnecting/Disconnected for the live transport, separate from API connectivity and without implying health assessments are continuous (health remains startup-only). Native `EventSource` reconnection is used without manual retry loops; remote mode intentionally disables the endpoint (`401`/`403`), so remote deployments keep REST polling and show Disconnected rather than bypassing authentication.
+- **Verification** — Vitest covers the shared connection, listener cleanup, StrictMode, event-to-query invalidation, detail protection, reconnect/resync, malformed/unknown/version handling, coalescing, active refetch, and status UI with a controllable `EventSource` mock. Playwright covers no-reload device and Sentinel updates, connection loss/reconnection recovery, resync, coalescing, console errors, overflow, and axe checks across all three viewports. The mocked browser suite uses an in-browser `EventSource` mock; live SSE behavior is additionally verified against the real local backend with a disposable database.
+
+Shared frontend infrastructure centralizes typed API access, parameterized query keys, normalized history limits, query factories, retry behavior (no retries for 404/other 4xx responses), diagnostic detail caching, timestamp/age formatting and freshness scheduling, event parsing/coalescing, and reusable search, filter, badge, confidence, evidence, detail-panel, measurement, and query-state components. Existing overview behavior is preserved.
 
 The dashboard reflects backend limitations honestly: health checks run once at startup only, device monitoring runs on the existing ~30-second schedule, Sentinel runs once after the first monitoring cycle, and history endpoints are limited to newest-first results with `limit` 1–100 (no date filters or arbitrary pagination).
 
@@ -348,7 +403,7 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/api` to `http://127.0.0.1:8080`, so local development does not need a permissive CORS policy. `frontend/.env.example` documents `VITE_API_BASE_URL`; it defaults to `/api/v1` and can be set to an API base URL for another deployment. Do not place credentials in frontend environment variables. See `frontend/README.md` for routes, architecture, accessibility/responsive notes, and test coverage.
+Open `http://127.0.0.1:5173`. Vite proxies `/api` to `http://127.0.0.1:8080`, so local development does not need a permissive CORS policy. The proxy streams `GET /api/v1/events` as server-sent events without buffering; keep compression middleware away from that path, and apply the same no-buffering rule to any production reverse proxy. In local mode the dashboard opens one shared `EventSource` for live device-status and Sentinel updates and shows Connected/Reconnecting/Disconnected in the topbar; in remote mode the endpoint is disabled, the indicator shows Disconnected, and existing REST polling remains the fallback without bypassing authentication. `frontend/.env.example` documents `VITE_API_BASE_URL`; it defaults to `/api/v1` and can be set to an API base URL for another deployment. Do not place credentials in frontend environment variables. See `frontend/README.md` for routes, real-time behavior, architecture, accessibility/responsive notes, and test coverage.
 
 Run the dashboard checks from `frontend/`:
 
@@ -360,4 +415,4 @@ npm audit         # dependency audit
 npm run test:e2e  # Playwright + axe browser tests (production build, mocked API)
 ```
 
-`npm run test:e2e` builds and serves the dashboard with `vite preview` and mocks every `/api/v1/**` request, so it does not require a running Java backend. It auto-detects an installed Brave/Chrome browser on macOS; set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to choose another Chromium-family binary or to an empty string to use Playwright's bundled browser. See `frontend/README.md` for details.
+`npm run test:e2e` builds and serves the dashboard with `vite preview` and mocks every `/api/v1/**` request plus the `EventSource` transport, so it does not require a running Java backend. Live SSE integration is verified separately against the real local backend with a disposable database; never point it at the original `data/netscope.db`. It auto-detects an installed Brave/Chrome browser on macOS; set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to choose another Chromium-family binary or to an empty string to use Playwright's bundled browser. See `frontend/README.md` for details.

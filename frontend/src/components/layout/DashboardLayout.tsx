@@ -3,6 +3,7 @@ import { LoaderCircle, Menu, RefreshCw } from 'lucide-react'
 import { Outlet, useLocation } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiConnectionStatus } from './ApiConnectionStatus'
+import { RealtimeConnectionStatus } from './RealtimeConnectionStatus'
 import { Sidebar, SIDEBAR_ID } from './Sidebar'
 import { cx } from '../../lib/utils/format'
 
@@ -129,6 +130,7 @@ export function DashboardLayout() {
             </div>
           </div>
           <div className="topbar-actions">
+            <RealtimeConnectionStatus />
             <ApiConnectionStatus />
             <button className="refresh-button" onClick={refreshDashboard} disabled={refreshing} aria-label="Refresh dashboard data" title="Refresh dashboard data">
               <RefreshCw size={16} className={refreshing ? 'spin' : ''} aria-hidden="true" />

@@ -19,6 +19,7 @@ import com.netscope.monitoring.NetworkHealthReport;
 import com.netscope.monitoring.NetworkHealthService;
 import com.netscope.monitoring.NetworkMonitoringService;
 import com.netscope.monitoring.NetworkQualityAnalyzer;
+import com.netscope.monitoring.SentinelCycleCoordinator;
 import com.netscope.monitoring.SentinelDiagnosticEngine;
 import com.netscope.monitoring.SentinelDiagnosticRunner;
 import com.netscope.monitoring.SentinelExecutionResult;
@@ -136,21 +137,17 @@ public final class NetScopeRuntimeFactory {
         }
 
         MonitoringConfiguration monitoringConfiguration = MonitoringConfiguration.fromSystemProperties();
+        InProcessNetScopeEventHub eventHub = new InProcessNetScopeEventHub();
         NetworkMonitoringService monitoringService = new NetworkMonitoringService(
-                deviceRegistry, new InetDeviceProbe(), monitoringConfiguration);
+                deviceRegistry, new InetDeviceProbe(), monitoringConfiguration, eventHub);
         if (sentinelConfiguration.enabled()) {
             SentinelDiagnosticRunner sentinelRunner = new SentinelDiagnosticRunner(
                     new SentinelDiagnosticEngine(sentinelConfiguration.diagnosticConfiguration()),
                     diagnosticHistory);
-            monitoringService.start(() -> {
-                SentinelExecutionResult result = sentinelRunner.run(
-                        healthReport.snapshot(), monitoringService.getMonitoringSnapshot());
-                try {
-                    diagnosticObserver.accept(result);
-                } catch (RuntimeException exception) {
-                    LOGGER.log(Level.WARNING, "Sentinel diagnostic observer failed", exception);
-                }
-            });
+            SentinelCycleCoordinator sentinelCoordinator = new SentinelCycleCoordinator(
+                    sentinelRunner, healthReport.snapshot(),
+                    monitoringService::getMonitoringSnapshot, eventHub, diagnosticObserver);
+            monitoringService.start(sentinelCoordinator::onCycleCompleted);
         } else {
             monitoringService.start();
         }
@@ -158,7 +155,7 @@ public final class NetScopeRuntimeFactory {
         LOGGER.info("NetScope runtime started: devices=" + deviceRegistry.getAllDevices().size()
                 + ", healthSnapshotId=" + (persistedHealthId == null ? "not persisted" : persistedHealthId));
         return new RuntimeImpl(startedAt, interfaces, gateway, subnet, arpDevices, responsiveHosts,
-                deviceRegistry, monitoringService, Optional.of(healthReport),
+                deviceRegistry, monitoringService, eventHub, Optional.of(healthReport),
                 persistedHealthId == null ? OptionalLong.empty() : OptionalLong.of(persistedHealthId),
                 healthHistory, diagnosticHistory, previousDiagnostic,
                 sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds());
@@ -173,6 +170,7 @@ public final class NetScopeRuntimeFactory {
             List<HostProbeResult> responsiveHosts,
             DeviceRegistry deviceRegistry,
             NetworkMonitoringService monitoringService,
+            InProcessNetScopeEventHub eventHub,
             Optional<NetworkHealthReport> initialHealthReport,
             OptionalLong initialHealthSnapshotId,
             NetworkHealthHistoryRepository healthHistoryRepository,
@@ -191,6 +189,13 @@ public final class NetScopeRuntimeFactory {
         @Override public List<com.netscope.monitoring.DeviceMonitoringSnapshot> monitoringSnapshot() {
             return monitoringService.getMonitoringSnapshot();
         }
-        @Override public void close() { monitoringService.close(); }
+        @Override public InProcessNetScopeEventHub eventHub() { return eventHub; }
+        @Override public void close() {
+            try {
+                monitoringService.close();
+            } finally {
+                eventHub.close();
+            }
+        }
     }
 }

@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -22,15 +23,25 @@ public final class NetworkMonitoringService implements AutoCloseable {
     private final DeviceProbe deviceProbe;
     private final DeviceStatusEvaluator statusEvaluator;
     private final MonitoringScheduler scheduler;
+    private final NetScopeEventPublisher eventPublisher;
     private final AtomicLong cycleCounter = new AtomicLong();
     private final AtomicBoolean firstCycleCallbackInvoked = new AtomicBoolean();
     private volatile Runnable firstCycleCallback;
+    private volatile Consumer<MonitoringCycleOutcome> cycleObserver = ignored -> { };
 
     public NetworkMonitoringService(
             DeviceRegistry deviceRegistry,
             DeviceProbe deviceProbe,
             MonitoringConfiguration configuration) {
-        this(deviceRegistry, deviceProbe, configuration, Clock.systemUTC());
+        this(deviceRegistry, deviceProbe, configuration, Clock.systemUTC(), ignored -> { });
+    }
+
+    public NetworkMonitoringService(
+            DeviceRegistry deviceRegistry,
+            DeviceProbe deviceProbe,
+            MonitoringConfiguration configuration,
+            NetScopeEventPublisher eventPublisher) {
+        this(deviceRegistry, deviceProbe, configuration, Clock.systemUTC(), eventPublisher);
     }
 
     NetworkMonitoringService(
@@ -38,6 +49,15 @@ public final class NetworkMonitoringService implements AutoCloseable {
             DeviceProbe deviceProbe,
             MonitoringConfiguration configuration,
             Clock clock) {
+        this(deviceRegistry, deviceProbe, configuration, clock, ignored -> { });
+    }
+
+    NetworkMonitoringService(
+            DeviceRegistry deviceRegistry,
+            DeviceProbe deviceProbe,
+            MonitoringConfiguration configuration,
+            Clock clock,
+            NetScopeEventPublisher eventPublisher) {
         this.deviceRegistry = Objects.requireNonNull(deviceRegistry, "deviceRegistry");
         this.deviceProbe = Objects.requireNonNull(deviceProbe, "deviceProbe");
         Objects.requireNonNull(configuration, "configuration");
@@ -45,6 +65,7 @@ public final class NetworkMonitoringService implements AutoCloseable {
                 configuration.consecutiveFailureThreshold(), clock);
         this.scheduler = new MonitoringScheduler(
                 this::runMonitoringCycle, configuration.interval());
+        this.eventPublisher = Objects.requireNonNull(eventPublisher, "eventPublisher");
     }
 
     public void start() {
@@ -57,6 +78,15 @@ public final class NetworkMonitoringService implements AutoCloseable {
         scheduler.start();
     }
 
+    /**
+     * Starts monitoring and notifies the observer after every completed cycle, on the existing
+     * monitoring thread. Observer failures are isolated from monitoring.
+     */
+    public void start(Consumer<MonitoringCycleOutcome> cycleObserver) {
+        this.cycleObserver = Objects.requireNonNull(cycleObserver, "cycleObserver");
+        scheduler.start();
+    }
+
     /** Runs one cycle synchronously, useful for controlled startup and testing. */
     public synchronized void runMonitoringCycle() {
         long cycleNumber = cycleCounter.incrementAndGet();
@@ -64,6 +94,7 @@ public final class NetworkMonitoringService implements AutoCloseable {
         int devicesChecked = 0;
         int successfulProbes = 0;
         int failedProbes = 0;
+        int statusTransitions = 0;
         String cycleError = null;
 
         LOGGER.log(Level.INFO, "Monitoring cycle #{0} started", cycleNumber);
@@ -71,30 +102,31 @@ public final class NetworkMonitoringService implements AutoCloseable {
             List<DeviceRecord> devices = deviceRegistry.getAllDevices();
             for (DeviceRecord device : devices) {
                 devicesChecked++;
-                DeviceStatus previousStatus = statusEvaluator.getStatus(device.id()).status();
-                DeviceMonitoringStatus updatedStatus;
+                DeviceStatusUpdate update;
                 try {
                     if (deviceProbe.isReachable(device)) {
                         successfulProbes++;
-                        updatedStatus = statusEvaluator.recordSuccess(device.id());
+                        update = statusEvaluator.recordSuccess(device.id());
                     } else {
                         failedProbes++;
-                        updatedStatus = statusEvaluator.recordFailure(device.id());
+                        update = statusEvaluator.recordFailure(device.id());
                     }
                 } catch (Exception exception) {
                     failedProbes++;
-                    updatedStatus = statusEvaluator.recordFailure(device.id());
+                    update = statusEvaluator.recordFailure(device.id());
                     LOGGER.log(Level.WARNING,
                             "Monitoring cycle #" + cycleNumber + ": probe failed for device "
                                     + device.id() + "; continuing with other devices",
                             exception);
                 }
 
-                if (previousStatus != updatedStatus.status()) {
+                if (update.changed()) {
+                    statusTransitions++;
                     LOGGER.log(Level.INFO,
                             "Monitoring cycle #{0}: device {1} status {2} -> {3}",
-                            new Object[]{cycleNumber, device.id(), previousStatus,
-                                    updatedStatus.status()});
+                            new Object[]{cycleNumber, device.id(), update.previousStatus(),
+                                    update.currentStatus()});
+                    publishStatusChanged(update);
                 }
             }
         } catch (RuntimeException exception) {
@@ -117,6 +149,17 @@ public final class NetworkMonitoringService implements AutoCloseable {
             } catch (RuntimeException exception) {
                 LOGGER.log(Level.SEVERE,
                         "Post-first-cycle callback failed; scheduled monitoring will continue",
+                        exception);
+            }
+        }
+        Consumer<MonitoringCycleOutcome> observer = cycleObserver;
+        if (observer != null) {
+            try {
+                observer.accept(new MonitoringCycleOutcome(
+                        cycleNumber, devicesChecked, statusTransitions));
+            } catch (RuntimeException exception) {
+                LOGGER.log(Level.SEVERE,
+                        "Monitoring cycle observer failed; scheduled monitoring will continue",
                         exception);
             }
         }
@@ -146,6 +189,20 @@ public final class NetworkMonitoringService implements AutoCloseable {
                     java.util.Optional.ofNullable(evaluation == null ? null : evaluation.statusChangedAt())));
         }
         return List.copyOf(snapshot);
+    }
+
+    private void publishStatusChanged(DeviceStatusUpdate update) {
+        try {
+            eventPublisher.publish(new DeviceStatusChangedEvent(
+                    UUID.randomUUID(), update.statusChangedAt(), update.deviceId(),
+                    update.previousStatus(), update.currentStatus(),
+                    update.consecutiveFailures(), update.evaluatedAt()));
+        } catch (RuntimeException exception) {
+            LOGGER.log(Level.WARNING,
+                    "Device status change event could not be published for device "
+                            + update.deviceId(),
+                    exception);
+        }
     }
 
     @Override

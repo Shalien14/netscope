@@ -23,7 +23,8 @@ public final class ApiCorsPolicy {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(origins);
         configuration.setAllowedMethods(List.of("GET", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Accept", "Authorization", "Content-Type"));
+        configuration.setAllowedHeaders(List.of(
+                "Accept", "Authorization", "Content-Type", "Last-Event-ID", "Cache-Control"));
         configuration.setAllowCredentials(allowCredentials);
         configuration.setMaxAge(3600L);
         return configuration;

@@ -47,6 +47,7 @@ export const queryKeys = {
   healthHistory: (limit: number = DEFAULT_HISTORY_LIMIT) =>
     ['health', 'history', normalizeHistoryLimit(limit)] as const,
   diagnostics: ['diagnostics', 'latest'] as const,
+  diagnosticHistoryRoot: ['diagnostics', 'history'] as const,
   diagnosticHistory: (limit: number = DEFAULT_HISTORY_LIMIT) =>
     ['diagnostics', 'history', normalizeHistoryLimit(limit)] as const,
   diagnostic: (id: number) => ['diagnostics', 'detail', id] as const,

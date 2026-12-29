@@ -75,6 +75,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .connection-status { position: relative; display: inline-flex; align-items: center; gap: 7px; min-height: 31px; padding: 0 10px; color: #94a4b9; background: #0d1928; border: 1px solid #233247; border-radius: 7px; font-size: 10px; white-space: nowrap; }
 .connection-status.is-connected { color: #84dbb8; border-color: #1e493f; background: #0c211f; }
 .connection-status.is-disconnected { color: #f1a1a2; border-color: #56333b; background: #28181e; }
+.connection-status.is-reconnecting, .connection-status.is-connecting { color: #e0c18a; border-color: #594629; background: #251f15; }
 .connection-pulse { width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: currentColor; opacity: .75; }
 .refresh-button { height: 32px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; color: #b7c4d5; background: #111d2c; border: 1px solid #27374c; border-radius: 7px; font-size: 10px; cursor: pointer; }
 .refresh-button:hover:not(:disabled) { color: #edf5ff; border-color: #3b5878; }
@@ -432,8 +433,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .topbar { min-height: 95px; padding: 15px 20px; }
   .topbar-actions { gap: 7px; }
   .connection-status { padding: 0 8px; }
-  .connection-status span:nth-of-type(1) { font-size: 0; }
-  .connection-status span:nth-of-type(1)::after { content: "API"; font-size: 9px; }
+  .api-status .connection-label { font-size: 0; }
+  .api-status .connection-label::after { content: "API"; font-size: 9px; }
+  .realtime-status .realtime-label { font-size: 0; }
+  .realtime-status .realtime-label::after { content: "Live"; font-size: 9px; }
   .refresh-button span { display: none; }
   .refresh-button { width: 32px; justify-content: center; padding: 0; }
   .main-content { padding: 20px; }

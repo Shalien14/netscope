@@ -1,12 +1,13 @@
 # NetScope Dashboard
 
-Standalone React + TypeScript dashboard for NetScope. It reads the existing `/api/v1` endpoints and presents network overview, device inventory, network health, Sentinel diagnostics, and persisted history.
+Standalone React + TypeScript dashboard for NetScope. It reads the existing `/api/v1` endpoints, subscribes to the local-mode server-sent event stream for live device/Sentinel updates, and presents network overview, device inventory, network health, Sentinel diagnostics, and persisted history.
 
 ## Stack
 
 - React 19, TypeScript, Vite
 - React Router (client-side routes, including lazy-loaded pages, diagnostic report detail, and a real 404 page)
 - TanStack Query for shared fetching, caching, cancellation, and retry policy
+- Native browser `EventSource` for the shared `GET /api/v1/events` live stream (no extra SSE library)
 - Recharts for health latency and packet-loss history (lazy-loaded chart chunks)
 - Lucide React icons
 - Custom responsive CSS in `src/styles/index.css` (Tailwind tooling is installed, but the dashboard styling is custom CSS)
@@ -32,9 +33,11 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The Vite dev server proxies `/api` to `http://127.0.0.1:8080`.
+Open `http://127.0.0.1:5173`. The Vite dev server proxies `/api` to `http://127.0.0.1:8080`, including the streaming `GET /api/v1/events` response without buffering.
 
-`.env.example` documents `VITE_API_BASE_URL`. It defaults to `/api/v1`; set it to an absolute API base URL only when that API permits the dashboard origin. Never put credentials or secrets in frontend environment variables.
+`.env.example` documents `VITE_API_BASE_URL`. It defaults to `/api/v1`; set it to an absolute API base URL only when that API permits the dashboard origin. The live stream URL is `${VITE_API_BASE_URL}/events` (default `/api/v1/events`). Never put credentials or secrets in frontend environment variables.
+
+Live updates require the default local-mode backend, where `/api/v1/events` is available without authentication on the loopback listener. When the backend runs in remote mode (`netscope.api.remote-access-enabled=true`), the endpoint is disabled (unauthenticated `401`, authenticated `403 EVENT_STREAM_UNAVAILABLE`) because native `EventSource` cannot send HTTP Basic credentials; the dashboard shows Disconnected and falls back to REST polling without weakening auth. The live stream is verified against the real local backend with a disposable database; the mocked browser suite uses a controllable in-browser `EventSource` stand-in.
 
 ## Routes
 
@@ -101,6 +104,20 @@ All pages except the not-found page are lazy-loaded route chunks (`src/app/route
 - This remains client-side filtering of bounded API results only. The API exposes newest-first history (`limit` 1–100, default 20) and no date-range filters, arbitrary pagination, or total counts; the UI does not imply otherwise.
 - Opening a diagnostic report detail performs the single `/diagnostics/{id}` request.
 
+### Real-time updates (SSE)
+
+The dashboard connects to the backend server-sent event stream (`GET /api/v1/events`) so device transitions and new Sentinel reports appear without a page reload. The stream URL is derived from the same `apiBaseUrl` configuration as REST requests and is never fetched with `apiGet()`.
+
+- **Single shared connection:** `NetScopeEventsProvider` sits under `QueryClientProvider` in `AppProviders` and owns one browser `EventSource` per mounted application. The provider registers each listener once, removes every listener and closes the connection on unmount, and is React StrictMode-safe (the discarded development mount is closed cleanly; it never drives updates).
+- **Events consumed:** named SSE frames `device.status.changed`, `sentinel.report.published`, and `resync.required`. Each frame's `data` is parsed as the versioned JSON envelope (`version: 1`); malformed JSON, unknown event types, mismatched envelopes, and unsupported versions are ignored without closing the stream. Heartbeat/connected comments are handled by the browser and do not produce UI notifications.
+- **Query invalidation:** `device.status.changed` invalidates the device query (`['devices']`). `sentinel.report.published` invalidates the latest diagnostic report and all diagnostic history limits (`['diagnostics', 'latest']` and the `['diagnostics', 'history']` prefix) while leaving immutable report detail queries (`['diagnostics', 'detail', id]`) untouched. `resync.required` invalidates every cached query and refetches all active queries from authoritative REST resources instead of assuming event history can be replayed.
+- **Connection recovery:** every successful open or native reconnect invalidates the event-driven queries (devices, latest diagnostics, diagnostic history) to recover changes missed while the stream was down. On reconnect the browser's `EventSource` sends `Last-Event-ID` automatically; if the backend cannot replay from that cursor it emits `resync.required`, which triggers the full refresh above.
+- **Bounded coalescing:** invalidation requests are batched in a 150 ms window anchored to the first event in a burst. Rapid bursts produce at most one devices refetch and one diagnostics summary refresh per window; new events arriving after a window start a new bounded window. Bursts never postpone a refresh indefinitely.
+- **Reconnection and fallback:** the frontend does not run a manual retry loop; native `EventSource` handles transient disconnects and server restarts. Existing REST query behavior is preserved as the fallback (including the 30-second `/system` status poll and stale-time refetching), so pages remain usable when the stream is unavailable.
+- **Connection indicator:** a compact accessible chip in the topbar (`role="status"`, polite live region) shows Connecting, Connected, Reconnecting, or Disconnected for the SSE transport only. It is separate from the “API connected/unavailable” REST indicator and does not imply that health assessments update continuously; health snapshots remain startup-only.
+- **Remote-mode limitation:** when the backend runs with `netscope.api.remote-access-enabled=true`, `GET /api/v1/events` is intentionally unavailable (`401` unauthenticated, `403 EVENT_STREAM_UNAVAILABLE` authenticated) because native `EventSource` cannot send HTTP Basic credentials. The dashboard then shows Disconnected and continues using REST polling/refetching; no authentication is bypassed and no credentials are added to frontend configuration. Remote deployments should use REST polling or an existing same-origin authenticated gateway/proxy.
+- **Known limitations:** the stream publishes only actual device status transitions and successful Sentinel report publications; health checks and the runtime lifecycle are not pushed as events, and there is no fresh full-data event replay in the client. The frontend keeps its polling fallback rather than synthesizing state from partial event payloads. Reverse proxies must not buffer `/api/v1/events` or compress that path (the bundled Vite dev proxy already streams it correctly).
+
 ## Navigation and layout
 
 - Desktop (> 960px) keeps the collapsible `<aside aria-label="Sidebar">` complementary landmark; collapse state persists across client-side route changes.
@@ -110,8 +127,9 @@ All pages except the not-found page are lazy-loaded route chunks (`src/app/route
 
 ## Shared frontend infrastructure
 
-- `src/lib/api/client.ts` provides the typed GET client, timeout handling, caller-cancellation safety, safe API error mapping, and invalid-success-response detection.
+- `src/lib/api/client.ts` provides the typed GET client, timeout handling, caller-cancellation safety, safe API error mapping, and invalid-success-response detection. It is not used for SSE.
 - `src/lib/api/queries.ts` centralizes parameterized query keys, history limit normalization, query factories, diagnostic detail queries, and retry policy. Normal 4xx responses (including 404) are never retried; other failures receive one retry. The system status query remains non-retrying.
+- `src/lib/events/NetScopeEventsProvider.tsx` owns the shared `EventSource` and exposes connection state; `src/lib/events/events.ts` validates versioned event envelopes; `src/lib/events/invalidationQueue.ts` batches and applies TanStack Query invalidations. `src/components/layout/RealtimeConnectionStatus.tsx` renders the topbar SSE indicator.
 - `src/lib/utils/format.ts` centralizes timestamp parsing/formatting, snapshot age/staleness calculations, freshness timer delay scheduling, metric formatting, and safe severity ranking.
 - `src/lib/hooks/useSnapshotFreshness.ts` owns the freshness clock/timer; `src/components/dashboard/SnapshotFreshness.tsx` is the isolated display component used on the health page.
 - Shared UI components cover responsive panels (labelled with `aria-labelledby`), cards, search/filter controls, status/severity badges, confidence, evidence lists, detail panels, loading/error/empty/empty-filter states, finding cards, and measurement cards. Error retry buttons announce their context (`Try again: <title>`).
@@ -131,6 +149,7 @@ All requests are read-only `GET` requests against the configured base URL (defau
 - `/diagnostics`
 - `/diagnostics/history?limit=20` (the History page uses the selected limit)
 - `/diagnostics/{id}`
+- `/events` — `GET` server-sent event stream (`text/event-stream`) opened by the native `EventSource`, not by the JSON `apiGet()` client
 
 Query factories normalize configured limits to the API-supported range of 1–100. The default history limit is 20.
 
@@ -143,6 +162,8 @@ Query factories normalize configured limits to the API-supported range of 1–10
 - History endpoints accept only a `limit` of 1–100 and return newest-first results. There are no date filters, pagination cursors, total counts, or server-side sorting options.
 - There is no device-detail endpoint or device monitoring history endpoint.
 - Invalid history limits or malformed diagnostic IDs return `400`; unknown positive diagnostic IDs return `404`.
+- Live events cover only device status transitions and Sentinel report publication. Health snapshots are created once at startup and are not streamed; a reconnect or resync refreshes health data from REST without implying continuous health assessment.
+- Remote mode disables the SSE endpoint (see above); the topbar live indicator reflects that transport state independently from API reachability.
 
 ## Accessibility and responsive behavior
 
@@ -173,6 +194,7 @@ Tests cover:
 - History: limit selector, limit-specific query keys and API requests, URL sync for `limit` and `tab`, clamping/invalid values, non-preset limits, browser back/forward via `createMemoryRouter`, no duplicate requests on tab switches, keyboard tab navigation, per-tab empty states and “fewer records than limit” notices, partial failure, navigation to Sentinel detail.
 - Overview: report-ID links from recent activity, preserved links, independent panel loading, history failure not hiding health metrics, failed health request vs missing measurement vs 404 snapshot, cached-data partial warning, per-row network path errors, chart description, stale hero freshness.
 - Navigation and layout: mobile drawer dialog semantics/inert background/focus move, Escape close and focus return, Tab trap, nav click/scrim/close-button/route-change close, desktop sidebar collapse regression, skip link.
+- Real-time updates (Vitest with a controllable `EventSource` mock): single shared connection and listener registration, cleanup/close on unmount, StrictMode discarded-mount cleanup, device event invalidation, Sentinel invalidation of latest + all history limits without touching detail, connect/reconnect invalidation, resync refetch of active resources including health, malformed JSON/unknown event types/mismatched envelopes/unsupported versions ignored, burst coalescing and bounded windows, active React Query refetch with UI update, connection status UI (Connecting/Connected/Reconnecting/Disconnected), and separation from API connectivity status. Envelope parsing and query key boundaries are unit-tested separately.
 - Routing and performance: lazy route fallback, on-demand chunk loading, unknown route, invalid detail ID with no fetch, route titles, active navigation, back/forward navigation, 404 handling.
 - Shared infrastructure: parameterized query keys, normalized limits, history/detail query URLs and enablement, retry policy (no retry on 404/4xx), client errors/timeouts/cancellation, formatting/age/freshness-delay helpers.
 
@@ -180,7 +202,7 @@ Test QueryClients use mocked DTOs and immediate retry delays; no network calls o
 
 ### Browser and accessibility tests (Playwright)
 
-These tests run against the **production build** served by `vite preview`; every `/api/v1/**` request is intercepted and fulfilled by Playwright routes (fixtures in `e2e/support/api.ts`). They do **not** require or start the Java backend, and do not exercise live backend integration.
+These tests run against the **production build** served by `vite preview`; every `/api/v1/**` request is intercepted and fulfilled by Playwright routes (fixtures in `e2e/support/api.ts`). `EventSource` is replaced before page scripts run by a controllable in-browser mock (`e2e/support/events.ts`) so stream opening, failures, reconnection, frames, and request counts are deterministic; by default it stays in `CONNECTING` without opening, preserving existing REST count assertions. These tests do **not** require or start the Java backend, and do not exercise live backend integration.
 
 - Viewport projects: `desktop` 1440×900, `tablet` 768×1024, and `mobile` 390×844 (`isMobile`, `hasTouch`, `deviceScaleFactor: 2`).
 - Browser selection: by default the config auto-detects an already-installed Brave (`/Applications/Brave Browser.app/...`) then Google Chrome on macOS, so no browser download is needed. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chrome` to point at another binary, or set it to an empty string (`PLAYWRIGHT_CHROMIUM_EXECUTABLE=`) to use Playwright's bundled browser (install it once with `npx playwright install chromium`).
@@ -196,6 +218,7 @@ These tests run against the **production build** served by `vite preview`; every
   - Overview: activity links, preserved links, health metrics visible while history hangs or fails, retry behavior, failed vs missing vs 404, stale hero freshness.
   - Navigation: visiting every page via navigation and checking active state/heading/overflow; skip link; desktop collapsible sidebar regression; mobile drawer dialog semantics, initial focus, focus trap, Escape/focus return, close button, scrim, navigation-link close, route-change close, scroll lock.
   - Route-level code splitting: initial load only fetches the current route chunk (and lazy chart chunk); each route chunk is requested once on first navigation.
-  - Accessibility: axe scans (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `best-practice`) on every page at every viewport, plus filtered History, the Overview API-unavailable state, the open mobile drawer at tablet/mobile, and the collapsed desktop sidebar.
+  - Live updates: a `device.status.changed` event updates the device inventory without a reload; `sentinel.report.published` refreshes the latest report and history without refetching immutable detail; malformed/unknown frames are ignored and bursts coalesce; connection loss shows Reconnecting/Disconnected while API status stays independent; native reconnection recovers missed data; `resync.required` refreshes every authoritative resource shown on the overview; single EventSource instance persists across SPA navigation.
+  - Accessibility: axe scans (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `best-practice`) on every page at every viewport, plus filtered History, the Overview API-unavailable state, the open mobile drawer at tablet/mobile, the collapsed desktop sidebar, and the live-update indicator in Connected/Reconnecting/Disconnected states.
 
-Current counts: Vitest **14 files / 102 tests**; Playwright **129 project-tests** (122 passing, 7 intentionally skipped because desktop-only tests do not run on tablet/mobile and drawer tests do not run on desktop).
+Current counts: Vitest **17 files / 119 tests**; Playwright **141 project-tests** (134 passing, 7 intentionally skipped because desktop-only tests do not run on tablet/mobile and drawer tests do not run on desktop).
