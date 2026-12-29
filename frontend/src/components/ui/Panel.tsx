@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { cx } from '../../lib/utils/format'
 
 interface PanelProps {
@@ -10,12 +10,13 @@ interface PanelProps {
 }
 
 export function Panel({ title, eyebrow, action, className, children }: PanelProps) {
+  const headingId = useId()
   return (
-    <section className={cx('panel', className)}>
+    <section className={cx('panel', className)} aria-labelledby={headingId}>
       <div className="panel-heading">
         <div>
           {eyebrow && <p className="eyebrow">{eyebrow}</p>}
-          <h2>{title}</h2>
+          <h2 id={headingId}>{title}</h2>
         </div>
         {action}
       </div>

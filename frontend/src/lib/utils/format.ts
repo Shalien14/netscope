@@ -14,12 +14,28 @@ export function formatMetric(value: number | undefined, suffix: string, digits =
     : 'Unavailable'
 }
 
+/**
+ * Central freshness threshold for persisted health snapshots. Health checks
+ * only run at application startup, so a snapshot older than this is flagged
+ * as stale rather than presented as a live measurement.
+ */
 export const HEALTH_STALE_AFTER_MS = 5 * 60_000
 
-export function formatAge(value?: string, now: number = Date.now()): string {
-  if (!value) return 'Unavailable'
+/** Refresh cadence for device presence monitoring (backend schedule). */
+export const DEVICE_MONITORING_INTERVAL_MS = 30_000
+
+const FRESHNESS_MAX_DELAY_MS = 60_000
+const FRESHNESS_MIN_DELAY_MS = 250
+
+export function parseTimestamp(value?: string): number | undefined {
+  if (!value) return undefined
   const timestamp = new Date(value).getTime()
-  if (Number.isNaN(timestamp)) return 'Unavailable'
+  return Number.isNaN(timestamp) ? undefined : timestamp
+}
+
+export function formatAge(value?: string, now: number = Date.now()): string {
+  const timestamp = parseTimestamp(value)
+  if (timestamp === undefined) return 'Unavailable'
   const elapsedSeconds = Math.max(0, Math.floor((now - timestamp) / 1000))
   if (elapsedSeconds < 10) return 'just now'
   if (elapsedSeconds < 60) return `${elapsedSeconds}s old`
@@ -35,9 +51,47 @@ export function isStaleTimestamp(
   now: number = Date.now(),
   maxAgeMs: number = HEALTH_STALE_AFTER_MS,
 ): boolean {
-  if (!value) return false
-  const timestamp = new Date(value).getTime()
-  return !Number.isNaN(timestamp) && now - timestamp > maxAgeMs
+  const timestamp = parseTimestamp(value)
+  return timestamp !== undefined && now - timestamp > maxAgeMs
+}
+
+/** Human-readable duration used in freshness and threshold messages. */
+export function formatDuration(milliseconds: number): string {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return 'unknown duration'
+  if (milliseconds >= 60_000) {
+    const minutes = milliseconds / 60_000
+    const rounded = Number.isInteger(minutes) ? minutes : Number(minutes.toFixed(1))
+    return `${rounded} ${rounded === 1 ? 'minute' : 'minutes'}`
+  }
+  const seconds = Math.max(1, Math.round(milliseconds / 1000))
+  return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
+}
+
+/**
+ * Returns the delay until the displayed age label or the stale flag next
+ * changes, so timers only fire when the visible output actually changes.
+ * The delay is capped so long-lived snapshots still re-check periodically.
+ */
+export function nextFreshnessChangeDelay(
+  value?: string,
+  now: number = Date.now(),
+  maxAgeMs: number = HEALTH_STALE_AFTER_MS,
+): number | undefined {
+  const timestamp = parseTimestamp(value)
+  if (timestamp === undefined || !Number.isFinite(now) || !Number.isFinite(maxAgeMs)) return undefined
+  // Deliberately not clamped: future timestamps keep "just now" until 10s after the timestamp.
+  const elapsed = now - timestamp
+
+  let nextElapsed: number
+  if (elapsed < 10_000) nextElapsed = 10_000
+  else if (elapsed < 60_000) nextElapsed = (Math.floor(elapsed / 1000) + 1) * 1000
+  else nextElapsed = (Math.floor(elapsed / 60_000) + 1) * 60_000
+
+  // The stale flag flips as soon as elapsed time exceeds the threshold.
+  if (elapsed <= maxAgeMs && maxAgeMs + 1 < nextElapsed) nextElapsed = maxAgeMs + 1
+
+  const delay = nextElapsed - elapsed
+  return Math.min(FRESHNESS_MAX_DELAY_MS, Math.max(FRESHNESS_MIN_DELAY_MS, delay))
 }
 
 export function severityRank(severity: string): number {

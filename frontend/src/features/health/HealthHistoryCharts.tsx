@@ -41,19 +41,26 @@ export default function HealthHistoryCharts({
 }) {
   return (
     <div className="health-charts">
-      <section className="health-chart-section">
-        <div className="chart-heading">
+      <figure className="health-chart-section">
+        <figcaption className="chart-heading">
           <div>
-            <span>Latency history</span>
+            <h3>Latency history</h3>
             <small>Average latency per persisted snapshot</small>
           </div>
-          <span className="chart-unit">ms</span>
-        </div>
+          <span className="chart-unit" aria-hidden="true">ms</span>
+        </figcaption>
+        <p id="latency-chart-description" className="sr-only">
+          Line chart of average latency in milliseconds per persisted health snapshot, oldest to newest. External
+          connectivity is the solid blue line and gateway is the dashed green line; the legend names both. Snapshots
+          without a latency measurement are not plotted and lines are not connected across gaps. The latency history
+          data table below lists the same timestamps and values.
+        </p>
         {latencyData.length > 0 ? (
           <div
             className="health-chart"
             role="img"
             aria-label={`Latency history across ${latencyData.length} snapshots`}
+            aria-describedby="latency-chart-description"
           >
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={latencyData} margin={{ top: 8, right: 10, left: -18, bottom: 0 }}>
@@ -65,7 +72,7 @@ export default function HealthHistoryCharts({
                 <Line
                   type="monotone"
                   dataKey="external"
-                  name="External"
+                  name="External (solid)"
                   stroke="#57a5ff"
                   strokeWidth={2}
                   dot={{ r: 2.5 }}
@@ -75,9 +82,10 @@ export default function HealthHistoryCharts({
                 <Line
                   type="monotone"
                   dataKey="gateway"
-                  name="Gateway"
+                  name="Gateway (dashed)"
                   stroke="#3acb91"
                   strokeWidth={2}
+                  strokeDasharray="6 4"
                   dot={{ r: 2.5 }}
                   connectNulls={false}
                   isAnimationActive={false}
@@ -91,21 +99,28 @@ export default function HealthHistoryCharts({
             detail="Persisted snapshots did not include gateway or external latency measurements."
           />
         )}
-      </section>
+      </figure>
 
-      <section className="health-chart-section">
-        <div className="chart-heading">
+      <figure className="health-chart-section">
+        <figcaption className="chart-heading">
           <div>
-            <span>Packet-loss history</span>
+            <h3>Packet-loss history</h3>
             <small>Failed probe percentage per persisted snapshot</small>
           </div>
-          <span className="chart-unit">%</span>
-        </div>
+          <span className="chart-unit" aria-hidden="true">%</span>
+        </figcaption>
+        <p id="packet-loss-chart-description" className="sr-only">
+          Line chart of packet loss as a percentage of failed probes per persisted health snapshot, oldest to newest.
+          External connectivity loss is the solid red line and gateway loss is the dashed amber line; the legend names
+          both. Snapshots without a packet-loss measurement are not plotted and lines are not connected across gaps.
+          The packet-loss history data table below lists the same timestamps and values.
+        </p>
         {packetLossData.length > 0 ? (
           <div
             className="health-chart"
             role="img"
             aria-label={`Packet-loss history across ${packetLossData.length} snapshots`}
+            aria-describedby="packet-loss-chart-description"
           >
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={packetLossData} margin={{ top: 8, right: 10, left: -18, bottom: 0 }}>
@@ -117,7 +132,7 @@ export default function HealthHistoryCharts({
                 <Line
                   type="monotone"
                   dataKey="external"
-                  name="External loss"
+                  name="External loss (solid)"
                   stroke="#f27679"
                   strokeWidth={2}
                   dot={{ r: 2.5 }}
@@ -127,9 +142,10 @@ export default function HealthHistoryCharts({
                 <Line
                   type="monotone"
                   dataKey="gateway"
-                  name="Gateway loss"
+                  name="Gateway loss (dashed)"
                   stroke="#e9b45d"
                   strokeWidth={2}
+                  strokeDasharray="6 4"
                   dot={{ r: 2.5 }}
                   connectNulls={false}
                   isAnimationActive={false}
@@ -143,7 +159,7 @@ export default function HealthHistoryCharts({
             detail="Persisted snapshots did not include gateway or external packet-loss measurements."
           />
         )}
-      </section>
+      </figure>
     </div>
   )
 }

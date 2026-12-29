@@ -7,8 +7,9 @@ import { SeverityBadge, severityTone } from '../ui/SeverityBadge'
 export function FindingCard({ finding }: { finding: DiagnosticFindingResponse }) {
   const tone = severityTone(finding.severity)
   const evidence = finding.supportingEvidence ?? []
+  const headingId = `finding-${(finding.id || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '-')}`
   return (
-    <article className={cx('finding-card', `finding-${tone}`)} aria-labelledby={`finding-${finding.id}`}>
+    <article className={cx('finding-card', `finding-${tone}`)} aria-labelledby={headingId}>
       <div className="finding-card-top">
         <div className="finding-card-labels">
           <SeverityBadge severity={finding.severity} />
@@ -16,7 +17,7 @@ export function FindingCard({ finding }: { finding: DiagnosticFindingResponse })
         </div>
         <ConfidenceIndicator confidence={finding.confidence} />
       </div>
-      <h3 id={`finding-${finding.id}`}>{finding.title || 'Untitled finding'}</h3>
+      <h3 id={headingId}>{finding.title || 'Untitled finding'}</h3>
       <p className="finding-explanation">{finding.explanation || 'No explanation was reported.'}</p>
       <div className="finding-action">
         <span>Recommended next action</span>

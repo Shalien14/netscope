@@ -325,7 +325,17 @@ Batch 2 replaces the feature placeholders with real pages:
 - **History (`/history`)** — combined persisted health and diagnostic history, newest first, with client-side All/Health/Diagnostic tabs, finding counts, highest severity, and links to Sentinel report detail. This does not imply server-side date filtering or pagination, which the API does not provide.
 - **Routing** — real 404 page for unknown routes, dynamic page titles, correct sidebar active states (including Sentinel detail), and working back/forward navigation.
 
-Shared frontend infrastructure centralizes typed API access, parameterized query keys, normalized history limits, query factories, retry behavior (no retries for 404/other 4xx responses), diagnostic detail caching, timestamp/age formatting, and reusable search, filter, badge, confidence, evidence, detail-panel, measurement, and query-state components. Existing overview behavior is preserved.
+Batch 3 builds on those pages:
+
+- **Live snapshot freshness** — the health page and overview update snapshot age on a client-side timer without refetching `/health`; snapshots older than a centralized 5-minute threshold show a stale warning that distinguishes health snapshot freshness from the backend's separate ~30-second device monitoring schedule. The recorded snapshot timestamp is always shown.
+- **History limit and URL state** — a 10/20/50/100 (default 20) records-per-endpoint selector sends `limit` to the API and is included in query keys. `limit` and `tab` are synchronized to URL query parameters, so views are shareable and browser back/forward works; tab switches do not duplicate requests, and the UI states when fewer records exist than the selected limit. No fake server-side date filtering or pagination is implied.
+- **Accessible chart alternatives** — Recharts charts (still lazy-loaded) expose accessible names/descriptions and line-style distinctions, and are backed by eager latency/packet-loss data tables showing oldest→newest timestamps, actual measurements, and `Not measured` for missing values.
+- **Mobile drawer accessibility** — at ≤ 960px the navigation drawer is a modal dialog with focus moved in, Tab trapping, Escape/close/scrim/navigation-link/route-change closing, focus return to the trigger, background `inert`/`aria-hidden`, scroll lock, and proper trigger state attributes. Desktop sidebar behavior is unchanged, and a skip-to-content link was added.
+- **Overview refinements** — recent activity links directly to `/sentinel/:reportId`; health metrics render independently of history loading/failure; failed requests, missing measurements, and 404 “nothing persisted yet” states are distinguished; network path rows fail independently.
+- **Performance** — pages except the 404 route are lazy-loaded route chunks with an accessible `Loading page…` fallback. The main entry bundle dropped from ~422 kB to ~371 kB in the production build, with page chunks and Recharts loaded on demand.
+- **Testing** — expanded Vitest coverage and mocked-API Playwright browser tests at 1440×900, 768×1024, and 390×844, including loading/API-unavailable/404 states, history URL/back-forward behavior, freshness timers, chart tables, navigation keyboard behavior, lazy chunk loading, horizontal-overflow checks, console-error checks, and automated axe accessibility scans.
+
+Shared frontend infrastructure centralizes typed API access, parameterized query keys, normalized history limits, query factories, retry behavior (no retries for 404/other 4xx responses), diagnostic detail caching, timestamp/age formatting and freshness scheduling, and reusable search, filter, badge, confidence, evidence, detail-panel, measurement, and query-state components. Existing overview behavior is preserved.
 
 The dashboard reflects backend limitations honestly: health checks run once at startup only, device monitoring runs on the existing ~30-second schedule, Sentinel runs once after the first monitoring cycle, and history endpoints are limited to newest-first results with `limit` 1–100 (no date filters or arbitrary pagination).
 
@@ -343,6 +353,11 @@ Open `http://127.0.0.1:5173`. Vite proxies `/api` to `http://127.0.0.1:8080`, so
 Run the dashboard checks from `frontend/`:
 
 ```sh
-npm test
-npm run build
+npm test          # Vitest + Testing Library (jsdom, mocked API)
+npx tsc -b        # strict TypeScript check
+npm run build     # production build
+npm audit         # dependency audit
+npm run test:e2e  # Playwright + axe browser tests (production build, mocked API)
 ```
+
+`npm run test:e2e` builds and serves the dashboard with `vite preview` and mocks every `/api/v1/**` request, so it does not require a running Java backend. It auto-detects an installed Brave/Chrome browser on macOS; set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to choose another Chromium-family binary or to an empty string to use Playwright's bundled browser. See `frontend/README.md` for details.

@@ -202,6 +202,11 @@ function RecentReportsPanel({
       title="Recent reports"
       eyebrow={limit ? `PERSISTED DIAGNOSTICS · LIMIT ${limit}` : 'PERSISTED DIAGNOSTICS'}
     >
+      {error && (
+        <p className="partial-warning" role="alert">
+          Refreshing recent reports failed. Showing the most recently retrieved reports.
+        </p>
+      )}
       <ul className="report-list">
         {reports.map((report) => {
           const highest = highestSeverity(report.findings)

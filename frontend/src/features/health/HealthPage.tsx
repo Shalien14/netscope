@@ -1,8 +1,9 @@
 import { lazy, Suspense, useMemo } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { Activity, ArrowUpRight, Clock3, Info } from 'lucide-react'
+import { Activity, ArrowUpRight, Info } from 'lucide-react'
 import { Link } from 'react-router'
 import { MeasurementCard, type MeasurementRow } from '../../components/dashboard/MeasurementCard'
+import { SnapshotFreshness } from '../../components/dashboard/SnapshotFreshness'
 import { Panel } from '../../components/ui/Panel'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/QueryState'
 import { StatusLabel } from '../../components/ui/StatusLabel'
@@ -11,13 +12,8 @@ import {
   healthQuery,
   isNotFoundError,
 } from '../../lib/api/queries'
-import {
-  cx,
-  formatAge,
-  formatMetric,
-  formatTime,
-  isStaleTimestamp,
-} from '../../lib/utils/format'
+import type { SnapshotFreshnessOptions } from '../../lib/hooks/useSnapshotFreshness'
+import { formatMetric, formatTime } from '../../lib/utils/format'
 import type {
   DnsHealthResponse,
   HealthHistoryResponse,
@@ -26,6 +22,7 @@ import type {
   PacketLossResponse,
 } from '../../types/api'
 import type { LatencyChartPoint, PacketLossChartPoint } from './HealthHistoryCharts'
+import { HealthHistoryTable } from './HealthHistoryTable'
 
 const HealthHistoryCharts = lazy(() => import('./HealthHistoryCharts'))
 
@@ -52,17 +49,16 @@ function formatTimestamp(value?: string): string {
   return value ? formatTime(value) : 'Not reported'
 }
 
-export function HealthPage() {
+export function HealthPage({ freshness }: { freshness?: SnapshotFreshnessOptions } = {}) {
   const health = useQuery(healthQuery())
   const history = useQuery(healthHistoryQuery())
-  const now = Date.now()
 
   return (
     <div className="page-stack">
       {health.data ? (
         <ConnectivityOverview
           health={health.data}
-          now={now}
+          freshness={freshness}
           refreshFailed={health.isError}
         />
       ) : health.isPending ? (
@@ -92,7 +88,8 @@ export function HealthPage() {
             <Info size={14} aria-hidden="true" />
             <span>
               NetScope currently runs health assessments during application startup only. This page shows the latest
-              persisted snapshot; it does not indicate continuous health monitoring.
+              persisted snapshot and its age; it does not indicate continuous health monitoring. Device presence is
+              monitored separately on the Devices page, about every 30 seconds.
             </span>
           </p>
           <QualityPanel health={health.data} />
@@ -108,15 +105,13 @@ export function HealthPage() {
 
 function ConnectivityOverview({
   health,
-  now,
+  freshness,
   refreshFailed,
 }: {
   health: HealthResponse
-  now: number
+  freshness?: SnapshotFreshnessOptions
   refreshFailed: boolean
 }) {
-  const age = formatAge(health.snapshotTimestamp, now)
-  const stale = isStaleTimestamp(health.snapshotTimestamp, now)
   return (
     <section className="health-hero" aria-labelledby="health-overview-heading">
       <div className="hero-primary">
@@ -138,22 +133,11 @@ function ConnectivityOverview({
             </div>
           </div>
         </div>
-        <div className={cx('snapshot-age-row', stale && 'is-stale')}>
-          <span>
-            <Clock3 size={13} aria-hidden="true" />
-            Snapshot age: <strong>{age}</strong>
-          </span>
-          <span>
-            Recorded <time dateTime={health.snapshotTimestamp}>{formatTime(health.snapshotTimestamp)}</time>
-            {health.assessedAt ? ` · Assessed ${formatTime(health.assessedAt)}` : ''}
-          </span>
-        </div>
-        {stale && (
-          <p className="staleness-note" role="status">
-            This health snapshot is more than 5 minutes old. Because NetScope assesses health only at startup, newer
-            health data may not exist until the service restarts.
-          </p>
-        )}
+        <SnapshotFreshness
+          timestamp={health.snapshotTimestamp}
+          assessedAt={health.assessedAt}
+          {...freshness}
+        />
         {refreshFailed && (
           <p className="partial-warning" role="alert">
             The latest refresh failed. Showing the most recently available health snapshot.
@@ -237,7 +221,8 @@ function QualityPanel({ health }: { health: HealthResponse }) {
 function MeasurementGrid({ health }: { health: HealthResponse }) {
   const dnsLatency = health.dns?.resolutionLatency ?? health.dnsLatency
   return (
-    <section className="measurement-grid" aria-label="Latest health measurements">
+    <section className="measurement-grid" aria-labelledby="latest-measurements-heading">
+      <h2 id="latest-measurements-heading" className="sr-only">Latest health measurements</h2>
       <MeasurementCard
         title="Gateway latency"
         target={health.gatewayLatency?.target}
@@ -438,6 +423,7 @@ function HealthHistorySection({
           <Suspense fallback={<div className="chart-loading" role="status">Loading charts…</div>}>
             <HealthHistoryCharts latencyData={latencyData} packetLossData={packetLossData} />
           </Suspense>
+          <HealthHistoryTable latencyData={latencyData} packetLossData={packetLossData} />
         </>
       )}
     </Panel>

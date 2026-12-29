@@ -114,6 +114,28 @@ describe('SentinelPage', () => {
     expect(screen.getByRole('link', { name: /Report #30/ })).toHaveAttribute('href', '/sentinel/30')
   })
 
+  it('renders evidence entries that share a source and timestamp without duplicate-key warnings', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const observedAt = '2026-12-29T08:36:11.106641Z'
+    const report = makeReport({
+      reportId: 33,
+      findings: [
+        makeFinding({
+          supportingEvidence: [
+            makeEvidence({ source: 'Network health snapshot', observation: 'gatewayStatus=HEALTHY', observedAt }),
+            makeEvidence({ source: 'Network health snapshot', observation: 'internetStatus=UNAVAILABLE', observedAt }),
+          ],
+        }),
+      ],
+    })
+    renderSentinel(report, makeDiagnosticHistory({ count: 1, reports: [report] }))
+
+    expect(screen.getByText('gatewayStatus=HEALTHY')).toBeInTheDocument()
+    expect(screen.getByText('internetStatus=UNAVAILABLE')).toBeInTheDocument()
+    expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+
   it('handles empty findings and missing optional evidence text', () => {
     const report = makeReport({
       reportId: 32,

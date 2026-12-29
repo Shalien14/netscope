@@ -17,6 +17,7 @@ import {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -34,21 +35,21 @@ function renderApp(initialEntries: string[], seed?: (client: QueryClient) => voi
 }
 
 describe('application routing', () => {
-  it('shows a useful 404 page with the correct heading for unknown routes', () => {
+  it('shows a useful 404 page with the correct heading for unknown routes', async () => {
     renderApp(['/does-not-exist'])
 
     expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: "We couldn't find that page" })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: "We couldn't find that page" })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Back to overview/i })).toHaveAttribute('href', '/')
   })
 
-  it('uses the diagnostic report title and keeps Sentinel active on detail routes', () => {
+  it('uses the diagnostic report title and keeps Sentinel active on detail routes', async () => {
     renderApp(['/sentinel/31'], (client) => {
       client.setQueryData(queryKeys.diagnostic(31), makeReport({ reportId: 31 }))
     })
 
     expect(screen.getByRole('heading', { level: 1, name: 'Diagnostic report' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Report #31' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Report #31' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Sentinel' })).toHaveAttribute('aria-current', 'page')
   })
 
@@ -61,12 +62,12 @@ describe('application routing', () => {
     })
 
     expect(screen.getByRole('heading', { level: 1, name: 'Devices' })).toBeInTheDocument()
-    expect(screen.getByText('No devices discovered')).toBeInTheDocument()
+    expect(await screen.findByText('No devices discovered')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Devices' })).toHaveAttribute('aria-current', 'page')
 
     await user.click(screen.getByRole('link', { name: 'History' }))
-    expect(screen.getByRole('heading', { level: 1, name: 'History' })).toBeInTheDocument()
-    expect(screen.getByText('No history yet')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'History' })).toBeInTheDocument()
+    expect(await screen.findByText('No history yet')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: 'Devices' })).not.toHaveAttribute('aria-current')
 
@@ -74,11 +75,13 @@ describe('application routing', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 1, name: 'Devices' })).toBeInTheDocument()
     })
+    expect(await screen.findByText('No devices discovered')).toBeInTheDocument()
 
     await router.navigate(1)
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 1, name: 'History' })).toBeInTheDocument()
     })
+    expect(await screen.findByText('No history yet')).toBeInTheDocument()
   })
 
   it('keeps existing overview links working', async () => {
@@ -104,8 +107,32 @@ describe('application routing', () => {
     })
 
     expect(screen.getByRole('heading', { level: 1, name: 'Network overview' })).toBeInTheDocument()
-    await user.click(screen.getByRole('link', { name: 'Open network health' }))
-    expect(screen.getByRole('heading', { level: 1, name: 'Network health' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'External connectivity is impaired.' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('link', { name: 'Open network health' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Network health' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'External connectivity is impaired.' })).toBeInTheDocument()
+  })
+
+  it('links Overview diagnostic activity directly to the report detail route', async () => {
+    const user = userEvent.setup()
+    const report = makeReport({ reportId: 31 })
+    renderApp(['/'], (client) => {
+      client.setQueryData(queryKeys.interfaces, [])
+      client.setQueryData(queryKeys.gateway, { available: false })
+      client.setQueryData(queryKeys.subnet, { available: false })
+      client.setQueryData(queryKeys.devices, [])
+      client.setQueryData(queryKeys.health, makeHealth())
+      client.setQueryData(queryKeys.healthHistory(20), makeHealthHistory())
+      client.setQueryData(queryKeys.diagnostics, report)
+      client.setQueryData(queryKeys.diagnosticHistory(20), makeDiagnosticHistory({ count: 1, reports: [report] }))
+      client.setQueryData(queryKeys.diagnostic(31), report)
+    })
+
+    const link = await screen.findByRole('link', { name: /Open diagnostic report #31/i })
+    expect(link).toHaveAttribute('href', '/sentinel/31')
+
+    await user.click(link)
+    expect(await screen.findByRole('heading', { level: 2, name: 'Report #31' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Diagnostic report' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sentinel' })).toHaveAttribute('aria-current', 'page')
   })
 })

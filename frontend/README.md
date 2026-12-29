@@ -5,12 +5,13 @@ Standalone React + TypeScript dashboard for NetScope. It reads the existing `/ap
 ## Stack
 
 - React 19, TypeScript, Vite
-- React Router (client-side routes, including diagnostic report detail and a real 404 page)
+- React Router (client-side routes, including lazy-loaded pages, diagnostic report detail, and a real 404 page)
 - TanStack Query for shared fetching, caching, cancellation, and retry policy
-- Recharts for health latency and packet-loss history
+- Recharts for health latency and packet-loss history (lazy-loaded chart chunks)
 - Lucide React icons
 - Custom responsive CSS in `src/styles/index.css` (Tailwind tooling is installed, but the dashboard styling is custom CSS)
-- Vitest, Testing Library, and jsdom for deterministic mocked-API tests
+- Vitest, Testing Library, and jsdom for deterministic mocked-API unit/component tests
+- Playwright and `@axe-core/playwright` for mocked-API browser tests and automated accessibility checks
 
 No backend business logic is duplicated in the frontend, and no authentication or remote-deployment features are added here.
 
@@ -39,18 +40,28 @@ Open `http://127.0.0.1:5173`. The Vite dev server proxies `/api` to `http://127.
 
 | Route | Page | Data source |
 | --- | --- | --- |
-| `/` | Network overview | Existing overview panels and links into the feature pages |
+| `/` | Network overview | Shared system, network path, devices, health, and diagnostics endpoints |
 | `/devices` | Devices inventory | `GET /api/v1/devices` |
 | `/health` | Network health | `GET /api/v1/health` and `GET /api/v1/health/history?limit=20` |
 | `/sentinel` | Sentinel latest report and recent reports | `GET /api/v1/diagnostics` and `GET /api/v1/diagnostics/history?limit=20` |
 | `/sentinel/:reportId` | Diagnostic report detail | `GET /api/v1/diagnostics/{id}` |
-| `/history` | Combined health and diagnostic history | Health and diagnostic history endpoints |
+| `/history` | Combined health and diagnostic history | Health and diagnostic history endpoints with the selected `limit`; optional `limit` and `tab` query parameters |
 | `/settings` | Foundation placeholder | No API (configuration is environment based) |
 | `*` | Not found page | None |
 
 The sidebar keeps Sentinel active on `/sentinel/:reportId`, and the layout heading shows `Diagnostic report` for detail routes and `Page not found` for unknown routes.
 
+All pages except the not-found page are lazy-loaded route chunks (`src/app/router.tsx`). `DashboardLayout` wraps the routed outlet in a `Suspense` boundary with an accessible `Loading page…` status fallback. The not-found page remains in the main bundle so unknown routes render immediately.
+
 ## Feature behavior
+
+### Overview
+
+- Keeps the shared hero, metric cards, network path, and activity panels, all reading from the shared TanStack Query cache so opening the dashboard does not duplicate requests.
+- Recent activity entries link directly to `/sentinel/:reportId` for the report they summarize, in addition to the existing “All findings”, “View history”, “Open network health”, “Device inventory”, and “Health details” links.
+- Panels load and fail independently: health metrics remain visible while latency history is still loading or has failed, and the diagnostics and history panels each show their own partial warning and retry action.
+- A failed health request (`Health data unavailable`, metric value `Health request failed`) is distinct from a persisted snapshot that simply lacks a measurement (`Not reported` / `Not included in this snapshot`) and from a `404` meaning no snapshot exists yet (`No health snapshot yet`). Network path rows distinguish pending and failed interface/gateway/subnet requests.
+- If a refresh fails while cached data exists, the cached values stay visible with a partial warning. Snapshot age in the hero updates on a client-side timer.
 
 ### Devices
 
@@ -65,8 +76,10 @@ The sidebar keeps Sentinel active on `/sentinel/:reportId`, and the layout headi
 - Shows the latest persisted snapshot: overall assessment, gateway/external/DNS statuses, quality classification, quality findings, assessment conditions, contributing measurements, and measurement timestamps.
 - Measurement cards show latency min/avg/max/sample count and packet-loss percentage/failed/successful probe counts for gateway, external connectivity, and DNS when available.
 - Gateway, external connectivity, and DNS information panels expose targets, measurement timestamps, query counts, resolution latency, and failed hostnames. Missing optional measurements render explicit empty cards instead of synthesized values.
-- Snapshot age is shown relative to the current time. Snapshots older than five minutes are marked stale, with an explanation that NetScope currently runs health assessments only at application startup.
-- Recharts lines are built only from persisted history snapshots (newest-first API data is plotted chronologically). Latency and packet-loss charts omit snapshots with no measurement and do not connect across missing values.
+- **Live snapshot freshness:** snapshot age is shown against the current time and refreshed periodically by a lightweight client-side timer (`useSnapshotFreshness` + the isolated `SnapshotFreshness` leaf) without refetching `/health`. The timer is scheduled only for the next age-label or staleness boundary, is cleaned up on unmount, and supports an injectable clock and threshold for deterministic tests. The recorded snapshot timestamp is always displayed in a `<time dateTime>` element.
+- Snapshots are marked `Stale` only when older than the centralized threshold `HEALTH_STALE_AFTER_MS` (5 minutes / 300,000 ms; exactly 5 minutes is not stale). The warning explains the age, the threshold, and that a newer health snapshot will not exist until the service restarts. Device presence monitoring (`DEVICE_MONITORING_INTERVAL_MS`, about 30 seconds) is explicitly described as separate from health snapshot freshness.
+- **Charts:** Recharts lines are built only from persisted history snapshots (newest-first API data is plotted chronologically). Latency and packet-loss charts omit snapshots with no measurement and do not connect across missing values; latency is a solid blue line with a dashed green gateway line, and packet loss is a solid red line with a dashed amber gateway line (names include “(solid)”/“(dashed)”, so series are not distinguished by color alone). Each chart is a labelled `figure`/`img` with a screen-reader description and a “values are never interpolated or filled in” note.
+- **Chart data tables:** an eager `Chart data tables` section renders “Latency history data” and “Packet-loss history data” tables listing every persisted snapshot oldest→newest with full `<time dateTime>` timestamps, actual gateway and external values with units, and `Not measured` for missing values. Each table has a caption and sits in a focusable, horizontally scrollable region (stacked card layout on narrow screens). The tables render even while the lazy chart chunk is loading.
 
 ### Sentinel
 
@@ -75,21 +88,34 @@ The sidebar keeps Sentinel active on `/sentinel/:reportId`, and the layout headi
 - Severity uses distinct critical/warning/info/unknown styling and an accessible text label. Confidence uses an indicator with a text value.
 - A 404 from the latest report endpoint is shown as “no report yet”, not as an API failure. Empty findings and API-unavailable states are separate.
 - Report detail routes validate the ID client-side, fetch `/diagnostics/{id}` once, and distinguish loading, missing report (404), invalid ID, and request failure states. Diagnostics rules and causes are not reimplemented in the frontend.
+- Recent reports in the list and sidebar show a partial warning if a refresh fails while cached reports remain visible.
 
 ### History
 
 - Combines persisted health snapshots and Sentinel reports newest first, with timestamps, health status/quality/gateway status, and diagnostic finding counts/highest severity.
-- Tabs filter the already retrieved records between All history, Health history, and Diagnostic history. Diagnostic entries link to `/sentinel/:reportId`.
-- This is client-side filtering only. The API exposes newest-first bounded history (`limit` 1–100, default 20) and no date-range filters, arbitrary pagination, or total counts.
-- History pages use only the history endpoints; opening a diagnostic report detail performs the single `/diagnostics/{id}` request.
+- A “Records per endpoint” selector offers 10, 20 (default), 50, and 100 records. The selection is sent to the API as the `limit` query parameter, included in every history query key, and shown in the API summary text.
+- Tabs filter the already retrieved records between All history, Health history, and Diagnostic history. Both history queries are fetched once per limit regardless of tab, so switching tabs never triggers duplicate requests.
+- **URL state:** `limit` and `tab` are synchronized to URL query parameters (`?limit=50&tab=health`, with `tab=health|diagnostics`; the default `all` tab and default `limit=20` are omitted for clean URLs). Reloading or sharing a URL restores the same limit and tab, and browser back/forward restores previous tab/limit states from cache without extra requests. The tablist supports roving focus with Arrow/Home/End keys.
+- Invalid limits in the URL are validated and clamped to the API range 1–100; a valid non-preset limit (for example `?limit=37`) is preserved and offered in the selector. Invalid tab values fall back to All history.
+- When fewer records exist than the selected limit, the UI states this explicitly (for example “Fewer records exist than the selected limit of 50, so every snapshot returned by the API is shown.”). Empty tabs have their own empty states.
+- This remains client-side filtering of bounded API results only. The API exposes newest-first history (`limit` 1–100, default 20) and no date-range filters, arbitrary pagination, or total counts; the UI does not imply otherwise.
+- Opening a diagnostic report detail performs the single `/diagnostics/{id}` request.
+
+## Navigation and layout
+
+- Desktop (> 960px) keeps the collapsible `<aside aria-label="Sidebar">` complementary landmark; collapse state persists across client-side route changes.
+- At ≤ 960px navigation becomes a modal drawer: the trigger exposes `aria-expanded`, `aria-controls`, and `aria-haspopup="dialog"`; an open drawer uses `role="dialog"`, `aria-modal="true"`, and `aria-label="Navigation menu"`. Opening moves focus to the active navigation link, Tab/Shift+Tab are trapped inside the drawer, Escape closes it, and focus returns to the trigger. The close button, scrim click, choosing a navigation link, and route changes (including browser back/forward) all close the drawer.
+- While the drawer is open, background content is `inert` plus `aria-hidden`, body scrolling is locked, and the off-canvas drawer is hidden with `visibility: hidden`. The trigger/toggle controls stay at least keyboard reachable.
+- A “Skip to main content” link is the first tab stop and moves focus to `<main id="main-content">` without changing the route.
 
 ## Shared frontend infrastructure
 
 - `src/lib/api/client.ts` provides the typed GET client, timeout handling, caller-cancellation safety, safe API error mapping, and invalid-success-response detection.
 - `src/lib/api/queries.ts` centralizes parameterized query keys, history limit normalization, query factories, diagnostic detail queries, and retry policy. Normal 4xx responses (including 404) are never retried; other failures receive one retry. The system status query remains non-retrying.
-- `src/lib/utils/format.ts` centralizes timestamp formatting, snapshot age/staleness, metric formatting, and safe severity ranking.
-- Shared UI components cover responsive panels and cards, search/filter controls, status/severity badges, confidence, evidence lists, detail panels, loading/error/empty/empty-filter states, finding cards, and measurement cards.
-- Overview keeps its Batch 1 behavior while using the shared query factories and parameterized history keys.
+- `src/lib/utils/format.ts` centralizes timestamp parsing/formatting, snapshot age/staleness calculations, freshness timer delay scheduling, metric formatting, and safe severity ranking.
+- `src/lib/hooks/useSnapshotFreshness.ts` owns the freshness clock/timer; `src/components/dashboard/SnapshotFreshness.tsx` is the isolated display component used on the health page.
+- Shared UI components cover responsive panels (labelled with `aria-labelledby`), cards, search/filter controls, status/severity badges, confidence, evidence lists, detail panels, loading/error/empty/empty-filter states, finding cards, and measurement cards. Error retry buttons announce their context (`Try again: <title>`).
+- Typed API DTOs live in `src/types/api.ts`.
 
 ## API endpoints consumed
 
@@ -101,47 +127,75 @@ All requests are read-only `GET` requests against the configured base URL (defau
 - `/network/subnet`
 - `/devices`
 - `/health`
-- `/health/history?limit=20`
+- `/health/history?limit=20` (the History page uses the selected limit)
 - `/diagnostics`
-- `/diagnostics/history?limit=20`
+- `/diagnostics/history?limit=20` (the History page uses the selected limit)
 - `/diagnostics/{id}`
 
-The frontend uses a default history limit of 20; query factories normalize configured limits to the API-supported range of 1–100 if changed later.
+Query factories normalize configured limits to the API-supported range of 1–100. The default history limit is 20.
 
 ## Backend limitations reflected in the UI
 
-- Health checks run once at application startup only; there is no continuous health scheduler.
-- Device monitoring runs on the backend's existing schedule (about 30 seconds).
+- Health checks run once at application startup only; there is no continuous health scheduler. This is why snapshot age keeps increasing while device presence stays current, and why the stale explanation says newer health data will not exist until the service restarts.
+- Device monitoring runs on the backend's existing schedule (about 30 seconds), independent of health snapshot freshness.
 - Sentinel runs once after the first completed monitoring cycle.
-- `/health` and `/diagnostics` return `404` when no persisted report exists yet; history endpoints return `200` with an empty collection.
-- History endpoints accept only a `limit` of 1–100 and return newest-first results. There are no date filters or pagination cursors.
+- `/health` and `/diagnostics` return `404` when no persisted report exists yet; history endpoints return `200` with an empty collection. The dashboard treats these 404s as “nothing persisted yet”, not as request failures.
+- History endpoints accept only a `limit` of 1–100 and return newest-first results. There are no date filters, pagination cursors, total counts, or server-side sorting options.
 - There is no device-detail endpoint or device monitoring history endpoint.
 - Invalid history limits or malformed diagnostic IDs return `400`; unknown positive diagnostic IDs return `404`.
 
 ## Accessibility and responsive behavior
 
-- Inventory rows render at tablet/desktop as a horizontally scrollable table and at narrower widths as labelled stacked cards via CSS-only layout changes.
-- Search/filter controls have associated labels; sortable headers expose `aria-sort`; the device detail toggle exposes `aria-expanded`/`aria-controls` and the panel is a labelled region with a close button.
-- History tabs use `tablist`/`tab`/`tabpanel` roles. Links and buttons have visible text or accessible names.
-- Status and severity are communicated with text and icons, not color alone. Charts include role/label text and accompanying headings; tables supply a screen-reader caption.
-- Layouts adapt across desktop, tablet, and mobile breakpoints, with reduced-motion support inherited from the base styles.
+- Breakpoints: `1120px` (narrower desktop padding/grids), `960px` (mobile drawer navigation replaces the sidebar), `760px` (stacked inventory cards, stacked chart data tables, single-column overview/health details, stacked history toolbar), and `540px` (compact spacing/typography). Inventory rows render as a horizontally scrollable table above `760px` and as labelled stacked cards at `760px` and below; chart data tables switch to labelled stacked rows at `760px` and below; the compact summary/measurement grids reflow down to two columns and one column at the narrowest widths.
+- Search/filter controls and the history limit selector have associated labels; sortable headers expose `aria-sort`; the device detail toggle exposes `aria-expanded`/`aria-controls` and the panel is a labelled region with a close button.
+- History tabs use `tablist`/`tab`/`tabpanel` roles with roving `tabIndex` and keyboard navigation (Arrow keys, Home, End). Links and buttons have visible text or accessible names.
+- Status, severity, trend, and chart series are communicated with text/line style and labels, not color alone. Charts expose accessible names and descriptions and are backed by the data tables described above.
+- Visible `:focus-visible` outlines are defined for interactive controls, selects, and focusable regions; `prefers-reduced-motion` support is inherited from the base styles.
+- Text colors used for secondary/meta information were raised to meet WCAG AA contrast on the dark surfaces, and automated axe checks run against every page in the browser suite.
 
 ## Tests and checks
 
 ```sh
-npm test          # Vitest + Testing Library, mocked DTOs, no Java backend required
+npm test          # Vitest + Testing Library (jsdom, mocked DTOs; no Java backend)
+npx tsc -b        # strict TypeScript-only check
 npm run build     # TypeScript build + Vite production build
 npm audit         # dependency audit
+npm run test:e2e  # Playwright browser + axe tests against the production build, mocked API
 ```
 
-For a strict TypeScript-only check, run `npx tsc -b`.
+### Unit and component tests (Vitest)
 
 Tests cover:
 
 - Devices: inventory rendering, status counts including unknown/unrecognised statuses, search, filters/clear, sorting, accessible detail panel, empty state, API failure.
-- Health: latest assessment, optional measurements, persisted history charts, missing history, history failure, stale snapshots, startup-only notice, 404 and API errors.
-- Sentinel: latest report, severity counts, multiple findings, empty findings, evidence fallbacks, missing report, API failure, detail loading, detail 404/invalid ID/retry/empty findings.
-- History: combined ordering, tabs, per-tab empty states, partial failure, navigation to Sentinel detail.
-- Shared infrastructure: parameterized query keys, normalized limits, history/detail query URLs and enablement, retry policy (including no retry on 404/4xx), client errors/timeouts/cancellation, formatting/age helpers, Overview regression, route titles, active navigation, back/forward navigation, and 404 handling.
+- Health: latest assessment, optional measurements, persisted history charts, missing history, history failure, stale snapshots, startup-only notice, 404 and API errors, snapshot freshness updates on a timer without network refetches, threshold boundaries (exactly 5 minutes is not stale), timer cleanup, deterministic clock behavior, chart accessible names/descriptions, chart data tables with timestamps and values, and honest `Not measured` rendering for missing values.
+- Sentinel: latest report, severity counts, multiple findings, empty findings, evidence fallbacks (including multiple evidence entries sharing a source and timestamp without duplicate-key warnings), missing report, API failure, detail loading, detail 404/invalid ID/retry/empty findings, partial refresh warning.
+- History: limit selector, limit-specific query keys and API requests, URL sync for `limit` and `tab`, clamping/invalid values, non-preset limits, browser back/forward via `createMemoryRouter`, no duplicate requests on tab switches, keyboard tab navigation, per-tab empty states and “fewer records than limit” notices, partial failure, navigation to Sentinel detail.
+- Overview: report-ID links from recent activity, preserved links, independent panel loading, history failure not hiding health metrics, failed health request vs missing measurement vs 404 snapshot, cached-data partial warning, per-row network path errors, chart description, stale hero freshness.
+- Navigation and layout: mobile drawer dialog semantics/inert background/focus move, Escape close and focus return, Tab trap, nav click/scrim/close-button/route-change close, desktop sidebar collapse regression, skip link.
+- Routing and performance: lazy route fallback, on-demand chunk loading, unknown route, invalid detail ID with no fetch, route titles, active navigation, back/forward navigation, 404 handling.
+- Shared infrastructure: parameterized query keys, normalized limits, history/detail query URLs and enablement, retry policy (no retry on 404/4xx), client errors/timeouts/cancellation, formatting/age/freshness-delay helpers.
 
 Test QueryClients use mocked DTOs and immediate retry delays; no network calls or Java backend are required.
+
+### Browser and accessibility tests (Playwright)
+
+These tests run against the **production build** served by `vite preview`; every `/api/v1/**` request is intercepted and fulfilled by Playwright routes (fixtures in `e2e/support/api.ts`). They do **not** require or start the Java backend, and do not exercise live backend integration.
+
+- Viewport projects: `desktop` 1440×900, `tablet` 768×1024, and `mobile` 390×844 (`isMobile`, `hasTouch`, `deviceScaleFactor: 2`).
+- Browser selection: by default the config auto-detects an already-installed Brave (`/Applications/Brave Browser.app/...`) then Google Chrome on macOS, so no browser download is needed. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chrome` to point at another binary, or set it to an empty string (`PLAYWRIGHT_CHROMIUM_EXECUTABLE=`) to use Playwright's bundled browser (install it once with `npx playwright install chromium`).
+- Server: `playwright.config.ts` runs `npm run build && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` (reused outside CI if already running). Set `PLAYWRIGHT_BASE_URL` to test an already-running server (for example a deployed preview); the config then reuses it instead of building.
+- Failure artifacts: screenshots and traces are kept on failure under `test-results/`; the HTML report is written to `playwright-report/` (both ignored by git).
+- Coverage:
+  - Every page (Overview, Devices, Health, Sentinel, Sentinel detail, History, Settings, 404) at all three viewports: renders with content, produces zero console/page errors, and has no document-level horizontal overflow.
+  - Loading states: delayed API responses show loading placeholders before content; a delayed lazy route chunk on initial load shows the `Loading page…` status fallback.
+  - API unavailable states: aborted requests show explicit per-page error states and retry controls; 404 states are distinct from failures; mocked resource console errors are filtered only in those failure-state tests.
+  - History: selector changes update URL, query parameters, summaries, and API request counts; shared URLs restore limit/tab; back/forward restores state from cache; tab switches make no duplicate requests; keyboard tabs; clamping/non-preset limits; empty tabs.
+  - Snapshot freshness: uses Playwright's fake clock (`page.clock.install/pauseAt/runFor`) to step from 2m old to exactly 5m (not stale) to 5m01s (stale with explanation) while asserting `/health` was fetched only once; pre-stale snapshots render the warning with the recorded timestamp.
+  - Chart alternatives: charts have accessible names/descriptions, data tables list timestamps oldest→newest with actual values and `Not measured` for missing measurements; a snapshot with no measurements shows an empty chart/table state.
+  - Overview: activity links, preserved links, health metrics visible while history hangs or fails, retry behavior, failed vs missing vs 404, stale hero freshness.
+  - Navigation: visiting every page via navigation and checking active state/heading/overflow; skip link; desktop collapsible sidebar regression; mobile drawer dialog semantics, initial focus, focus trap, Escape/focus return, close button, scrim, navigation-link close, route-change close, scroll lock.
+  - Route-level code splitting: initial load only fetches the current route chunk (and lazy chart chunk); each route chunk is requested once on first navigation.
+  - Accessibility: axe scans (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `best-practice`) on every page at every viewport, plus filtered History, the Overview API-unavailable state, the open mobile drawer at tablet/mobile, and the collapsed desktop sidebar.
+
+Current counts: Vitest **14 files / 102 tests**; Playwright **129 project-tests** (122 passing, 7 intentionally skipped because desktop-only tests do not run on tablet/mobile and drawer tests do not run on desktop).

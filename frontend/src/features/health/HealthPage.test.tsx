@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HealthPage } from './HealthPage'
@@ -22,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -29,6 +30,7 @@ afterEach(() => {
 function renderHealth(
   health: HealthResponse | undefined,
   history: HealthHistoryResponse = makeHealthHistory(),
+  freshness?: { clock?: () => number; staleAfterMs?: number },
 ) {
   const client = createTestQueryClient()
   client.setQueryData(queryKeys.system, makeSystem())
@@ -37,10 +39,23 @@ function renderHealth(
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <HealthPage />
+        <HealthPage freshness={freshness} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
+}
+
+function makeChartSnapshots() {
+  const older = makeHealth({
+    snapshotId: 13,
+    snapshotTimestamp: '2026-12-01T09:52:00Z',
+    gatewayLatency: makeLatency({ averageMillis: 2, measuredAt: '2026-12-01T09:52:00Z' }),
+    externalLatency: makeLatency({ averageMillis: 21, measuredAt: '2026-12-01T09:52:00Z' }),
+    gatewayPacketLoss: makePacketLoss({ lossPercentage: 0, target: '192.168.1.1', measuredAt: '2026-12-01T09:52:00Z' }),
+    externalPacketLoss: makePacketLoss({ lossPercentage: 0, measuredAt: '2026-12-01T09:52:00Z' }),
+  })
+  const latest = makeHealth()
+  return { latest, older }
 }
 
 describe('HealthPage', () => {
@@ -92,26 +107,103 @@ describe('HealthPage', () => {
   })
 
   it('renders historical latency and packet-loss charts from persisted snapshots', async () => {
+    const { latest, older } = makeChartSnapshots()
+    renderHealth(latest, makeHealthHistory({ count: 2, snapshots: [latest, older] }))
+
+    expect(screen.getByText(/2 OF LIMIT 20/)).toBeInTheDocument()
+    const latencyChart = await screen.findByRole('img', { name: 'Latency history across 2 snapshots' }, { timeout: 3000 })
+    const packetLossChart = await screen.findByRole('img', { name: 'Packet-loss history across 2 snapshots' }, { timeout: 3000 })
+    expect(latencyChart).toBeInTheDocument()
+    expect(packetLossChart).toBeInTheDocument()
+    expect(latencyChart).toHaveAccessibleDescription(/Line chart of average latency in milliseconds/i)
+    expect(packetLossChart).toHaveAccessibleDescription(/Line chart of packet loss as a percentage/i)
+    expect(latencyChart).toHaveAccessibleDescription(/data table below lists the same timestamps and values/i)
+    // Non-color distinction: lines differ by dash pattern and the legend names the style.
+    expect(latencyChart).toHaveAccessibleDescription(/solid blue line and gateway is the dashed green line/i)
+    expect(packetLossChart).toHaveAccessibleDescription(/solid red line and gateway loss is the dashed amber line/i)
+    expect(screen.getByText('Latency history')).toBeInTheDocument()
+    expect(screen.getByText('Packet-loss history')).toBeInTheDocument()
+  })
+
+  it('provides accessible data tables with timestamps and actual values for the charts', () => {
+    const { latest, older } = makeChartSnapshots()
+    renderHealth(latest, makeHealthHistory({ count: 2, snapshots: [latest, older] }))
+
+    const latencyTable = screen.getByRole('table', { name: /Average latency in milliseconds for each persisted health snapshot/i })
+    const latencyRows = within(latencyTable).getAllByRole('row')
+    // Header row + oldest-to-newest data rows.
+    expect(latencyRows).toHaveLength(3)
+    // Rows are chronological (oldest first) and each carries a real <time> with the snapshot timestamp.
+    expect(within(latencyRows[1]).getByRole('rowheader').querySelector('time')).toHaveAttribute('datetime', '2026-12-01T09:52:00Z')
+    expect(within(latencyRows[1]).getByRole('rowheader').textContent?.trim().length).toBeGreaterThan(0)
+    expect(within(latencyRows[1]).getByText('2.0 ms')).toBeInTheDocument()
+    expect(within(latencyRows[1]).getByText('21.0 ms')).toBeInTheDocument()
+    expect(within(latencyRows[2]).getByRole('rowheader').querySelector('time')).toHaveAttribute('datetime', '2026-12-01T10:22:00Z')
+    expect(within(latencyRows[2]).getByText('3.0 ms')).toBeInTheDocument()
+    expect(within(latencyRows[2]).getByText('27.5 ms')).toBeInTheDocument()
+    expect(latencyTable.querySelectorAll('time[datetime]')).toHaveLength(2)
+    expect(latencyTable.querySelector('time[datetime="2026-12-01T09:52:00Z"]')).not.toBeNull()
+    expect(latencyTable.querySelector('time[datetime="2026-12-01T10:22:00Z"]')).not.toBeNull()
+
+    const lossTable = screen.getByRole('table', { name: /Failed probe percentage for each persisted health snapshot/i })
+    const lossRows = within(lossTable).getAllByRole('row')
+    expect(lossRows).toHaveLength(3)
+    expect(within(lossRows[1]).getAllByText('0.0%')).toHaveLength(2)
+    expect(within(lossRows[2]).getByText('0.0%')).toBeInTheDocument()
+    expect(within(lossRows[2]).getByText('20.0%')).toBeInTheDocument()
+    expect(lossTable.querySelectorAll('time[datetime]')).toHaveLength(2)
+
+    // The table section is labelled and the scroll regions are focusable for keyboard users.
+    expect(screen.getByRole('heading', { name: 'Chart data tables' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Latency history data' })).toHaveAttribute('tabindex', '0')
+    expect(screen.getByRole('region', { name: 'Packet-loss history data' })).toHaveAttribute('tabindex', '0')
+  })
+
+  it('marks missing chart values as Not measured instead of interpolating or fabricating them', async () => {
     const older = makeHealth({
       snapshotId: 13,
       snapshotTimestamp: '2026-12-01T09:52:00Z',
-      gatewayLatency: makeLatency({ averageMillis: 2, measuredAt: '2026-12-01T09:52:00Z' }),
+      gatewayLatency: undefined,
       externalLatency: makeLatency({ averageMillis: 21, measuredAt: '2026-12-01T09:52:00Z' }),
-      gatewayPacketLoss: makePacketLoss({ lossPercentage: 0, target: '192.168.1.1', measuredAt: '2026-12-01T09:52:00Z' }),
-      externalPacketLoss: makePacketLoss({ lossPercentage: 0, measuredAt: '2026-12-01T09:52:00Z' }),
+      gatewayPacketLoss: makePacketLoss({ lossPercentage: 2, target: '192.168.1.1', measuredAt: '2026-12-01T09:52:00Z' }),
+      externalPacketLoss: undefined,
     })
     const latest = makeHealth()
     renderHealth(latest, makeHealthHistory({ count: 2, snapshots: [latest, older] }))
 
-    expect(screen.getByText(/2 OF LIMIT 20/)).toBeInTheDocument()
-    expect(
-      await screen.findByRole('img', { name: 'Latency history across 2 snapshots' }, { timeout: 3000 }),
-    ).toBeInTheDocument()
-    expect(
-      await screen.findByRole('img', { name: 'Packet-loss history across 2 snapshots' }, { timeout: 3000 }),
-    ).toBeInTheDocument()
-    expect(screen.getByText('Latency history')).toBeInTheDocument()
-    expect(screen.getByText('Packet-loss history')).toBeInTheDocument()
+    const latencyTable = screen.getByRole('table', { name: /Average latency in milliseconds/i })
+    const olderRow = within(latencyTable).getAllByRole('row')[1]
+    expect(within(olderRow).getByText('Not measured')).toBeInTheDocument()
+    expect(within(olderRow).getByText('21.0 ms')).toBeInTheDocument()
+    expect(latencyTable.querySelectorAll('td')).toHaveLength(4)
+    expect(within(latencyTable).getAllByText('Not measured')).toHaveLength(1)
+
+    const lossTable = screen.getByRole('table', { name: /Failed probe percentage/i })
+    const olderLossRow = within(lossTable).getAllByRole('row')[1]
+    expect(within(olderLossRow).getByText('2.0%')).toBeInTheDocument()
+    expect(within(olderLossRow).getByText('Not measured')).toBeInTheDocument()
+    expect(screen.getByText(/values are never interpolated or filled in/i)).toBeInTheDocument()
+
+    // Charts still render with the measured points; missing values are gaps, not zero.
+    expect(await screen.findByRole('img', { name: 'Latency history across 2 snapshots' }, { timeout: 3000 })).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: 'Packet-loss history across 2 snapshots' }, { timeout: 3000 })).toBeInTheDocument()
+  })
+
+  it('omits a data table when every snapshot lacks that measurement', () => {
+    const latest = makeHealth({
+      gatewayLatency: undefined,
+      externalLatency: undefined,
+      gatewayPacketLoss: undefined,
+      externalPacketLoss: undefined,
+    })
+    renderHealth(latest, makeHealthHistory({
+      count: 1,
+      snapshots: [latest],
+    }))
+
+    expect(screen.getByText('No chartable measurements yet')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Chart data tables' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
   it('shows meaningful chart empty states when history has no measurements', () => {
@@ -157,8 +249,75 @@ describe('HealthPage', () => {
     renderHealth(makeHealth())
 
     expect(screen.getByText('18m old')).toBeInTheDocument()
+    expect(screen.getByText('Stale')).toBeInTheDocument()
     expect(screen.getByText(/more than 5 minutes old/i)).toBeInTheDocument()
     expect(screen.getByText(/newer health data may not exist until the service restarts/i)).toBeInTheDocument()
+    expect(screen.getByText(/Device presence is monitored separately about every 30 seconds/i)).toBeInTheDocument()
+  })
+
+  it('updates snapshot age and staleness without refetching the health API, and cleans up on unmount', () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    let clockNow = NOW
+    const clock = () => clockNow
+    const client = createTestQueryClient()
+    client.setQueryData(queryKeys.system, makeSystem())
+    client.setQueryData(queryKeys.health, makeHealth())
+    client.setQueryData(queryKeys.healthHistory(20), makeHealthHistory())
+
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <HealthPage freshness={{ clock }} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('2m old')).toBeInTheDocument()
+    expect(screen.queryByText(/more than 5 minutes old/i)).not.toBeInTheDocument()
+
+    // Cross from 4m59s to 5m00s: still not stale because the threshold is strict (> 5 minutes).
+    clockNow = Date.parse('2026-12-01T10:27:00Z')
+    act(() => {
+      vi.advanceTimersByTime(3 * 60_000)
+    })
+    expect(screen.getByText('5m old')).toBeInTheDocument()
+    expect(screen.queryByText('Stale')).not.toBeInTheDocument()
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+    // One more tick crosses the 5 minute boundary and shows the warning.
+    clockNow = Date.parse('2026-12-01T10:27:01Z')
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByText('Stale')).toBeInTheDocument()
+    expect(screen.getByText(/more than 5 minutes old/i)).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    // No request is issued after the final tick either.
+    clockNow = Date.parse('2026-12-01T10:50:00Z')
+    act(() => {
+      vi.advanceTimersByTime(30 * 60_000)
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('supports a configurable staleness threshold and reports it in the warning', () => {
+    renderHealth(makeHealth(), makeHealthHistory(), {
+      clock: () => NOW, // snapshot is exactly 2 minutes old
+      staleAfterMs: 2 * 60_000,
+    })
+    expect(screen.queryByText('Stale')).not.toBeInTheDocument()
+    cleanup()
+
+    renderHealth(makeHealth(), makeHealthHistory(), {
+      clock: () => Date.parse('2026-12-01T10:24:01Z'),
+      staleAfterMs: 2 * 60_000,
+    })
+    expect(screen.getByText('Stale')).toBeInTheDocument()
+    expect(screen.getByText(/more than 2 minutes old \(stale threshold: 2 minutes\)/i)).toBeInTheDocument()
   })
 
   it('shows a 404 empty state when no health snapshot is available', async () => {

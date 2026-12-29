@@ -1,9 +1,9 @@
-import { useState } from 'react'
-import { Menu, RefreshCw } from 'lucide-react'
+import { Suspense, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { LoaderCircle, Menu, RefreshCw } from 'lucide-react'
 import { Outlet, useLocation } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiConnectionStatus } from './ApiConnectionStatus'
-import { Sidebar } from './Sidebar'
+import { Sidebar, SIDEBAR_ID } from './Sidebar'
 import { cx } from '../../lib/utils/format'
 
 interface PageHeading {
@@ -37,13 +37,46 @@ export function resolvePageHeading(pathname: string): PageHeading {
   return notFoundTitle
 }
 
+function RouteFallback() {
+  return (
+    <div className="route-loading" role="status" aria-live="polite">
+      <LoaderCircle size={20} className="spin" aria-hidden="true" />
+      <span>Loading page…</span>
+    </div>
+  )
+}
+
 export function DashboardLayout() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const location = useLocation()
   const queryClient = useQueryClient()
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const wasMobileOpen = useRef(false)
   const page = resolvePageHeading(location.pathname)
+
+  // Navigating (including browser back/forward while the drawer is open) closes it.
+  useEffect(() => {
+    setMobileOpen(false)
+  }, [location.pathname])
+
+  // Modal drawer behaviour: lock background scrolling, and return focus to the
+  // menu trigger whenever the drawer closes.
+  useEffect(() => {
+    if (mobileOpen) {
+      wasMobileOpen.current = true
+      const previousOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      return () => {
+        document.body.style.overflow = previousOverflow
+      }
+    }
+    if (wasMobileOpen.current) {
+      wasMobileOpen.current = false
+      menuButtonRef.current?.focus()
+    }
+  }, [mobileOpen])
 
   async function refreshDashboard() {
     setRefreshing(true)
@@ -54,18 +87,39 @@ export function DashboardLayout() {
     }
   }
 
+  function skipToMainContent(event: MouseEvent<HTMLAnchorElement>) {
+    event.preventDefault()
+    document.getElementById('main-content')?.focus()
+  }
+
   return (
     <div className={cx('dashboard-shell', collapsed && 'dashboard-collapsed')}>
+      <a className="skip-link" href="#main-content" onClick={skipToMainContent}>
+        Skip to main content
+      </a>
       <Sidebar
         collapsed={collapsed}
         mobileOpen={mobileOpen}
         onToggle={() => setCollapsed((value) => !value)}
-        onNavigate={() => setMobileOpen(false)}
+        onCloseMobile={() => setMobileOpen(false)}
       />
-      <div className="main-column">
+      <div
+        className="main-column"
+        inert={mobileOpen ? true : undefined}
+        aria-hidden={mobileOpen || undefined}
+      >
         <header className="topbar">
           <div className="topbar-left">
-            <button className="mobile-menu-button" aria-label="Open navigation menu" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>
+            <button
+              ref={menuButtonRef}
+              type="button"
+              className="mobile-menu-button"
+              aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileOpen}
+              aria-controls={SIDEBAR_ID}
+              aria-haspopup="dialog"
+              onClick={() => setMobileOpen(true)}
+            >
               <Menu size={20} aria-hidden="true" />
             </button>
             <div className="page-heading">
@@ -83,7 +137,9 @@ export function DashboardLayout() {
           </div>
         </header>
         <main id="main-content" className="main-content" tabIndex={-1}>
-          <Outlet />
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
         </main>
         <footer className="app-footer"><span>NETSCOPE</span><span>Network visibility, with context.</span></footer>
       </div>

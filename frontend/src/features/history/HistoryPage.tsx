@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, ArrowUpRight, ShieldAlert } from 'lucide-react'
-import { Link } from 'react-router'
+import { Activity, ArrowUpRight, ChevronDown, ShieldAlert } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router'
 import { Panel } from '../../components/ui/Panel'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/QueryState'
 import { SeverityBadge } from '../../components/ui/SeverityBadge'
 import { StatusLabel } from '../../components/ui/StatusLabel'
 import {
+  DEFAULT_HISTORY_LIMIT,
   diagnosticHistoryQuery,
   healthHistoryQuery,
   isNotFoundError,
@@ -17,8 +18,13 @@ import type {
   DiagnosticReportResponse,
   HealthResponse,
 } from '../../types/api'
-
-type HistoryTab = 'all' | 'health' | 'diagnostics'
+import {
+  HISTORY_TABS,
+  historyLimitOptions,
+  parseHistoryLimit,
+  parseHistoryTab,
+  type HistoryTab,
+} from './historyUrl'
 
 type HistoryEntry =
   | { kind: 'health'; key: string; timestamp: string; snapshot: HealthResponse }
@@ -37,12 +43,18 @@ function parseTime(value?: string): number {
 }
 
 export function HistoryPage() {
-  const healthHistory = useQuery(healthHistoryQuery())
-  const diagnosticHistory = useQuery(diagnosticHistoryQuery())
-  const [tab, setTab] = useState<HistoryTab>('all')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const limit = parseHistoryLimit(searchParams.get('limit'))
+  const tab = parseHistoryTab(searchParams.get('tab'))
 
-  const healthSnapshots = healthHistory.data?.snapshots ?? []
-  const reports = diagnosticHistory.data?.reports ?? []
+  // Both queries are keyed by the normalized limit. Switching tabs never
+  // changes these keys, so no additional requests are made for tab changes.
+  const healthHistory = useQuery(healthHistoryQuery(limit))
+  const diagnosticHistory = useQuery(diagnosticHistoryQuery(limit))
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const healthSnapshots = useMemo(() => healthHistory.data?.snapshots ?? [], [healthHistory.data?.snapshots])
+  const reports = useMemo(() => diagnosticHistory.data?.reports ?? [], [diagnosticHistory.data?.reports])
 
   const entries = useMemo<HistoryEntry[]>(() => {
     const combined: HistoryEntry[] = [
@@ -89,6 +101,64 @@ export function HistoryPage() {
     diagnostics: reports.length,
   }
 
+  function updateParams(next: { tab?: HistoryTab; limit?: number }) {
+    const nextTab = next.tab ?? tab
+    const nextLimit = next.limit ?? limit
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current)
+      if (nextTab === 'all') params.delete('tab')
+      else params.set('tab', nextTab)
+      if (nextLimit === DEFAULT_HISTORY_LIMIT) params.delete('limit')
+      else params.set('limit', String(nextLimit))
+      return params
+    })
+  }
+
+  function selectTab(nextTab: HistoryTab) {
+    if (nextTab === tab) return
+    updateParams({ tab: nextTab })
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, current: HistoryTab) {
+    const currentIndex = HISTORY_TABS.indexOf(current)
+    let nextIndex: number | undefined
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % HISTORY_TABS.length
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + HISTORY_TABS.length) % HISTORY_TABS.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = HISTORY_TABS.length - 1
+    if (nextIndex === undefined) return
+    event.preventDefault()
+    const nextTab = HISTORY_TABS[nextIndex]
+    tabRefs.current[nextIndex]?.focus()
+    selectTab(nextTab)
+  }
+
+  const limitOptions = historyLimitOptions(limit).map((value) => ({
+    value: String(value),
+    label: `${value} per endpoint${value === DEFAULT_HISTORY_LIMIT ? ' (default)' : ''}`,
+  }))
+
+  const healthLimit = healthHistory.data?.limit ?? limit
+  const diagnosticLimit = diagnosticHistory.data?.limit ?? limit
+  const healthLoaded = healthHistory.data !== undefined
+  const diagnosticLoaded = diagnosticHistory.data !== undefined
+  const returnedParts: string[] = []
+  if (healthLoaded && tab !== 'diagnostics') {
+    returnedParts.push(`${healthSnapshots.length} of up to ${healthLimit} health snapshots`)
+  }
+  if (diagnosticLoaded && tab !== 'health') {
+    returnedParts.push(`${reports.length} of up to ${diagnosticLimit} diagnostic reports`)
+  }
+  const returnedCounts = returnedParts.length > 0 ? `Returned ${returnedParts.join(' and ')}.` : null
+  const healthBelowLimit = tab !== 'diagnostics' && healthLoaded && healthSnapshots.length < healthLimit
+  const diagnosticBelowLimit = tab !== 'health' && diagnosticLoaded && reports.length < diagnosticLimit
+  const fewerThanLimit = healthBelowLimit || diagnosticBelowLimit
+  const fewerNote = tab === 'health'
+    ? `Fewer health snapshots exist than the selected limit of ${limit}, so every snapshot returned by the API is shown.`
+    : tab === 'diagnostics'
+      ? `Fewer diagnostic reports exist than the selected limit of ${limit}, so every report returned by the API is shown.`
+      : `Fewer records exist than the selected limit of ${limit} for at least one endpoint, so every record returned by the API is shown.`
+
   const emptyMessage = tab === 'health'
     ? {
         title: 'No health snapshots yet',
@@ -107,29 +177,58 @@ export function HistoryPage() {
   return (
     <div className="page-stack">
       <Panel title="History timeline" eyebrow="PERSISTED HEALTH & DIAGNOSTICS">
-        <div className="history-tabs" role="tablist" aria-label="History filter">
-          {TABS.map((item) => (
-            <button
-              key={item.id}
-              id={`history-tab-${item.id}`}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.id}
-              aria-controls="history-panel"
-              className={cx('history-tab', tab === item.id && 'is-active')}
-              onClick={() => setTab(item.id)}
-            >
-              <span>{item.label}</span>
-              <span className="tab-count" aria-hidden="true">{counts[item.id]}</span>
-            </button>
-          ))}
+        <div className="history-toolbar">
+          <div className="history-tabs" role="tablist" aria-label="History filter">
+            {TABS.map((item, index) => (
+              <button
+                key={item.id}
+                ref={(node) => { tabRefs.current[index] = node }}
+                id={`history-tab-${item.id}`}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                aria-controls="history-panel"
+                tabIndex={tab === item.id ? 0 : -1}
+                className={cx('history-tab', tab === item.id && 'is-active')}
+                onClick={() => selectTab(item.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, item.id)}
+              >
+                <span>{item.label}</span>
+                <span className="tab-count" aria-hidden="true">{counts[item.id]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="filter-control history-limit-control">
+            <label className="filter-label" htmlFor="history-limit">Records per endpoint</label>
+            <div className="select-field">
+              <select
+                id="history-limit"
+                value={String(limit)}
+                aria-describedby="history-limit-hint"
+                onChange={(event) => updateParams({ limit: Number(event.target.value) })}
+              >
+                {limitOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+              <ChevronDown size={14} aria-hidden="true" />
+            </div>
+          </div>
         </div>
 
-        <p className="history-note">
-          History is retrieved from the most recent bounded API results ({healthHistory.data?.limit ?? 20} health
-          snapshots and {diagnosticHistory.data?.limit ?? 20} diagnostic reports). These tabs filter records already
-          retrieved; the API does not support date-range filters or arbitrary pagination.
+        <p id="history-limit-hint" className="history-note">
+          History is retrieved from the most recent bounded API results ({limit} health snapshots and {limit}{' '}
+          diagnostic reports). The selected limit and tab are stored in the URL so views can be shared. These tabs
+          filter records already retrieved; the API does not support date-range filters or arbitrary pagination.
         </p>
+
+        {returnedCounts && (
+          <div className="history-result-summary">
+            <p>{returnedCounts}</p>
+            {fewerThanLimit && <p className="history-fewer-note">{fewerNote}</p>}
+          </div>
+        )}
 
         <div id="history-panel" role="tabpanel" aria-labelledby={`history-tab-${tab}`}>
           {(healthError || diagnosticError) && (

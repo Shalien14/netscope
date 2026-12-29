@@ -9,7 +9,7 @@ export function EvidenceList({ evidence }: { evidence?: DiagnosticEvidenceRespon
   return (
     <ul className="evidence-list">
       {items.map((item, index) => (
-        <li key={`${item.source}-${item.observedAt ?? index}`} className="evidence-item">
+        <li key={`${item.source}-${item.observedAt ?? 'no-time'}-${index}`} className="evidence-item">
           <div className="evidence-meta">
             <strong>{item.source || 'Unspecified source'}</strong>
             {item.observedAt && <time dateTime={item.observedAt}>{formatTime(item.observedAt)}</time>}

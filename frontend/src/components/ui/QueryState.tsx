@@ -25,7 +25,11 @@ export function ErrorState({
       <div>
         <strong>{title}</strong>
         <p>{detail}</p>
-        {onRetry && <button className="text-button" onClick={onRetry}><RefreshCw size={13} /> Try again</button>}
+        {onRetry && (
+          <button type="button" className="text-button" onClick={onRetry} aria-label={`Try again: ${title}`}>
+            <RefreshCw size={13} aria-hidden="true" /> Try again
+          </button>
+        )}
       </div>
     </div>
   )
@@ -67,7 +71,7 @@ export function EmptyFilterState({
       <EmptyState
         title={title}
         detail={detail}
-        action={<button className="secondary-button" onClick={onClear}>{clearLabel}</button>}
+        action={<button type="button" className="secondary-button" onClick={onClear}>{clearLabel}</button>}
       />
     </div>
   )
