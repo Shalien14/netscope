@@ -11,6 +11,7 @@ import {
   trafficRatesQuery,
   trafficSourcesQuery,
   trafficSummaryQuery,
+  trafficReconciliationQuery,
   trafficUnattributedQuery,
 } from '../../lib/api/queries'
 import { formatBytes, formatRate, formatTime } from '../../lib/utils/format'
@@ -24,6 +25,7 @@ import type {
   TrafficUsageTotals,
 } from '../../types/api'
 import TrafficHistoryChart from './TrafficHistoryChart'
+import TrafficIntelligenceSections from './TrafficIntelligenceSections'
 
 type RankingPeriod = 'day' | 'week' | 'month'
 type RankingSort = 'total' | 'upload' | 'download'
@@ -51,12 +53,14 @@ export function TrafficPage() {
   const unattributed = useQuery(trafficUnattributedQuery('day'))
   const sources = useQuery(trafficSourcesQuery())
   const coverage = useQuery(trafficCoverageQuery())
+  const reconciliation = useQuery(trafficReconciliationQuery())
   const devices = new Map((inventory.data ?? []).map((device) => [device.id, device]))
 
   return <div className="page-stack traffic-page">
     <p className="health-limitation-note"><Info size={14} aria-hidden="true" /><span>Traffic values are read-only measurements from configured sources. Host interface counters describe this collector machine only, not every device on the LAN. Per-device values appear only when a reliable per-device source and time-bounded binding exist; ARP, ping, and monitoring never fabricate usage.</span></p>
     <Panel title="Current rates" eyebrow="LATEST MEASURED INTERVALS"><Query query={rates} loading="Loading current traffic rates" error="Current traffic rates unavailable">{(data) => <div className="traffic-rate-grid">{data.scopes.map((scope) => <RateCard key={scope.scope} scope={scope} />)}</div>}</Query></Panel>
     <section aria-labelledby="traffic-summaries-heading" className="traffic-period-section"><div className="traffic-section-heading"><p className="eyebrow">UTC CALENDAR WINDOWS</p><h2 id="traffic-summaries-heading">Traffic summaries</h2></div><div className="traffic-period-grid"><SummaryCard label="Today" query={day} /><SummaryCard label="This week" query={week} /><SummaryCard label="This month" query={month} /></div></section>
+    <TrafficIntelligenceSections />
     <div className="traffic-two-column">
       <Panel title="Device ranking" eyebrow="MEASURED PER-DEVICE USAGE" action={<div className="traffic-controls"><select aria-label="Ranking period" value={period} onChange={(e) => setPeriod(e.target.value as RankingPeriod)}><option value="day">Today</option><option value="week">This week</option><option value="month">This month</option></select><select aria-label="Ranking sort" value={sort} onChange={(e) => setSort(e.target.value as RankingSort)}><option value="total">Total bytes</option><option value="upload">Upload bytes</option><option value="download">Download bytes</option></select></div>}>
         <Query query={ranking} loading="Loading per-device traffic" error="Per-device traffic unavailable">{(data) => data.devices.length ? <div className="table-scroll"><table className="inventory-table traffic-table" aria-label="Per-device traffic ranking"><thead><tr><th>Device</th><th>Upload</th><th>Download</th><th>Total</th><th>Attribution</th></tr></thead><tbody>{data.devices.map((usage) => { const device = devices.get(usage.deviceId); return <tr className="inventory-row" key={usage.deviceId}><td data-label="Device"><strong>{device?.hostname ?? 'Unnamed device'}</strong><span className="traffic-device-meta">{device?.ipAddresses?.join(', ') ?? usage.deviceId}</span></td><td data-label="Upload">{formatBytes(usage.uploadBytes)}</td><td data-label="Download">{formatBytes(usage.downloadBytes)}</td><td data-label="Total">{formatBytes(total(usage.uploadBytes, usage.downloadBytes))}</td><td data-label="Attribution">{(usage.attributionMethod ?? 'NONE').replaceAll('_', ' ')} · {usage.confidence ?? 'UNKNOWN'}</td></tr> })}</tbody></table></div> : <EmptyState title="No measured per-device traffic" detail="Only devices with actual per-device accounting intervals are ranked. Host interface counters cannot identify devices." />}</Query>
@@ -68,6 +72,11 @@ export function TrafficPage() {
     <Panel title="Network measurement coverage" eyebrow="PER-DEVICE CAPABILITY AND DOMAIN COVERAGE">
       <Query query={coverage} loading="Assessing network coverage" error="Network coverage unavailable">
         {(data) => <CoverageAssessment data={data} />}
+      </Query>
+    </Panel>
+    <Panel title="Traffic reconciliation" eyebrow="COMPATIBLE MEASUREMENT DOMAINS">
+      <Query query={reconciliation} loading="Checking traffic reconciliation" error="Traffic reconciliation unavailable">
+        {(data) => data.comparable ? <div className="traffic-summary-rows"><SummaryRow label="Aggregate measured" totals={data.aggregate} /><SummaryRow label="Device-attributed" totals={data.attributed} /><SummaryRow label="Unattributed" totals={data.unattributed} /><p className="traffic-muted">Coverage: {data.measuredCoverage === undefined ? 'unavailable' : `${(data.measuredCoverage * 100).toFixed(1)}%`} · Sources: {data.sourceIds.join(', ') || 'none'}</p><p className="traffic-muted">{data.detail}</p></div> : <EmptyState title="Reconciliation unavailable" detail={data.detail} />}
       </Query>
     </Panel>
   </div>

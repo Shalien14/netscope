@@ -353,3 +353,102 @@ export interface TrafficCoverageResponse {
   gaps: TrafficCoverageGap[]
   overlaps: TrafficDomainOverlap[]
 }
+
+export interface TrafficReconciliationResponse {
+  generatedAt: string
+  fromInclusive: string
+  toInclusive: string
+  comparable: boolean
+  aggregate: TrafficUsageTotals
+  attributed: TrafficUsageTotals
+  unattributed: TrafficUsageTotals
+  uploadDifference?: number
+  downloadDifference?: number
+  measuredCoverage?: number
+  sourceIds: string[]
+  detail: string
+}
+
+export interface TrafficComparisonScope {
+  scope: TrafficMeasurementScope
+  currentAvailable: boolean
+  previousAvailable: boolean
+  currentUploadBytes?: number
+  currentDownloadBytes?: number
+  currentMeasurementCount: number
+  previousUploadBytes?: number
+  previousDownloadBytes?: number
+  previousMeasurementCount: number
+  uploadDifference?: number
+  downloadDifference?: number
+  uploadPercentageChange?: number
+  downloadPercentageChange?: number
+  detail?: string
+}
+
+export interface TrafficPeriodComparisonResponse {
+  generatedAt: string
+  period: TrafficPeriod | string
+  timezone: string
+  currentWindow: TrafficTimeWindow
+  previousWindow: TrafficTimeWindow
+  scopes: TrafficComparisonScope[]
+}
+
+export interface TrafficConfidenceBucket {
+  category: string
+  confidence?: string
+  unattributed: boolean
+  uploadBytes?: number
+  downloadBytes?: number
+  measurementCount: number
+}
+
+export interface TrafficConfidenceDistributionResponse {
+  generatedAt: string
+  period: TrafficPeriod | string
+  window: TrafficTimeWindow
+  available: boolean
+  availability: 'NO_MEASUREMENTS' | 'MEASURED_ZERO_BYTES' | 'ATTRIBUTION_UNAVAILABLE' | 'VALID' | string
+  detail?: string
+  buckets: TrafficConfidenceBucket[]
+}
+
+export interface TrafficAttributionDecisionResponse {
+  measurementKey: string
+  sourceId: string
+  sourceReportedDeviceId?: string
+  resolvedDeviceId?: string
+  confidence: string
+  reason?: string
+  evidence: string
+  evidenceAt: string
+  networkId: string
+  segmentId: string
+  decidedAt: string
+}
+
+export interface TrafficSourceSelectionRejection {
+  sourceId: string
+  reason: string
+}
+
+export interface TrafficSourceSelectionDecisionResponse {
+  domainId: string
+  direction: string
+  selectedSourceId?: string
+  selectionReason: string
+  validFrom: string
+  validUntil: string
+  rejectedSources: TrafficSourceSelectionRejection[]
+  decidedAt: string
+  decisionId?: number
+}
+
+export interface TrafficAuditPageResponse<T> {
+  items: T[]
+  page: number
+  pageSize: number
+  hasMore: boolean
+  snapshotAt: string
+}

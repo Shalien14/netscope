@@ -20,6 +20,12 @@ import type {
   TrafficSourcesResponse,
   TrafficUnattributedResponse,
   TrafficUsageSummary,
+  TrafficReconciliationResponse,
+  TrafficPeriodComparisonResponse,
+  TrafficConfidenceDistributionResponse,
+  TrafficAttributionDecisionResponse,
+  TrafficSourceSelectionDecisionResponse,
+  TrafficAuditPageResponse,
 } from '../../types/api'
 
 const FRESH_FOR = 20_000
@@ -76,6 +82,14 @@ export const queryKeys = {
   trafficUnattributed: (period: TrafficPeriod = 'day') => ['traffic', 'unattributed', period] as const,
   trafficSources: ['traffic', 'sources'] as const,
   trafficCoverage: ['traffic', 'coverage'] as const,
+  trafficReconciliation: ['traffic', 'reconciliation'] as const,
+  trafficComparison: (period: TrafficPeriod) => ['traffic', 'comparison', period] as const,
+  trafficConfidenceDistribution: (period: TrafficPeriod) => ['traffic', 'confidence-distribution', period] as const,
+  trafficAttributionDecisions: (limit: number) => ['traffic', 'attribution-decisions', limit] as const,
+  trafficSourceSelectionDecisions: (domainId: string, limit: number) => ['traffic', 'source-selection-decisions', domainId, limit] as const,
+  trafficAttributionPage: (page: number, pageSize: number, snapshotAt?: string) => ['traffic', 'attribution-page', page, pageSize, snapshotAt ?? ''] as const,
+  trafficSourceSelectionPage: (domainId: string, page: number, pageSize: number, snapshotAt?: string) => ['traffic', 'source-selection-page', domainId, page, pageSize, snapshotAt ?? ''] as const,
+  trafficSourceSelectionDecision: (decisionId?: number) => ['traffic', 'source-selection-decision', decisionId ?? 0] as const,
 }
 
 export const TRAFFIC_MIN_LIMIT = 1
@@ -248,4 +262,74 @@ export const trafficCoverageQuery = () => queryOptions({
   staleTime: 10_000,
   refetchInterval: 30_000,
   retry: retryQuery,
+})
+
+export const trafficReconciliationQuery = () => queryOptions({
+  queryKey: queryKeys.trafficReconciliation,
+  queryFn: ({ signal }) => apiGet<TrafficReconciliationResponse>('traffic/reconciliation', { signal }),
+  staleTime: 15_000,
+  refetchInterval: 30_000,
+  retry: retryQuery,
+})
+
+export const trafficComparisonQuery = (period: TrafficPeriod) => queryOptions({
+  queryKey: queryKeys.trafficComparison(period),
+  queryFn: ({ signal }) => apiGet<TrafficPeriodComparisonResponse>(`traffic/comparison?period=${period}`, { signal }),
+  staleTime: 30_000,
+  refetchInterval: false,
+  retry: retryQuery,
+})
+
+export const trafficConfidenceDistributionQuery = (period: TrafficPeriod) => queryOptions({
+  queryKey: queryKeys.trafficConfidenceDistribution(period),
+  queryFn: ({ signal }) => apiGet<TrafficConfidenceDistributionResponse>(`traffic/confidence-distribution?period=${period}`, { signal }),
+  staleTime: 30_000,
+  refetchInterval: false,
+  retry: retryQuery,
+})
+
+export const trafficAttributionDecisionsQuery = (limit = 50) => queryOptions({
+  queryKey: queryKeys.trafficAttributionDecisions(limit),
+  queryFn: ({ signal }) => apiGet<TrafficAttributionDecisionResponse[]>(`traffic/attribution/decisions?limit=${limit}`, { signal }),
+  staleTime: 30_000,
+  retry: retryQuery,
+})
+
+export const trafficSourceSelectionDecisionsQuery = (domainId: string, limit = 50) => queryOptions({
+  queryKey: queryKeys.trafficSourceSelectionDecisions(domainId, limit),
+  queryFn: ({ signal }) => apiGet<TrafficSourceSelectionDecisionResponse[]>(`traffic/source-selection/decisions?domainId=${encodeURIComponent(domainId)}&limit=${limit}`, { signal }),
+  staleTime: 30_000,
+  retry: retryQuery,
+  enabled: Boolean(domainId),
+})
+
+export const trafficAttributionPageQuery = (page: number, pageSize = 10, snapshotAt?: string) => queryOptions({
+  queryKey: queryKeys.trafficAttributionPage(page, pageSize, snapshotAt),
+  queryFn: ({ signal }) => {
+    const search = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+    if (snapshotAt) search.set('snapshotAt', snapshotAt)
+    return apiGet<TrafficAuditPageResponse<TrafficAttributionDecisionResponse>>(`traffic/attribution/decisions?${search}`, { signal })
+  },
+  staleTime: 30_000,
+  retry: retryQuery,
+})
+
+export const trafficSourceSelectionPageQuery = (domainId: string, page: number, pageSize = 10, snapshotAt?: string) => queryOptions({
+  queryKey: queryKeys.trafficSourceSelectionPage(domainId, page, pageSize, snapshotAt),
+  queryFn: ({ signal }) => {
+    const search = new URLSearchParams({ domainId, page: String(page), pageSize: String(pageSize) })
+    if (snapshotAt) search.set('snapshotAt', snapshotAt)
+    return apiGet<TrafficAuditPageResponse<TrafficSourceSelectionDecisionResponse>>(`traffic/source-selection/decisions?${search}`, { signal })
+  },
+  staleTime: 30_000,
+  retry: retryQuery,
+  enabled: Boolean(domainId),
+})
+
+export const trafficSourceSelectionDecisionQuery = (decisionId?: number) => queryOptions({
+  queryKey: queryKeys.trafficSourceSelectionDecision(decisionId),
+  queryFn: ({ signal }) => apiGet<TrafficSourceSelectionDecisionResponse>(`traffic/source-selection/decisions/${decisionId}`, { signal }),
+  staleTime: 30_000,
+  retry: retryQuery,
+  enabled: Number.isInteger(decisionId) && (decisionId ?? 0) > 0,
 })

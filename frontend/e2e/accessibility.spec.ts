@@ -30,7 +30,7 @@ const targets: Array<{ path: string; ready: (page: Page) => Promise<void> }> = [
     path: '/traffic',
     ready: async (page) => {
       await expect(page.getByRole('heading', { level: 2, name: 'Current rates' })).toBeVisible()
-      await expect(page.getByText('Traffic sources')).toBeVisible()
+      await expect(page.getByRole('heading', { level: 2, name: 'Traffic sources' })).toBeVisible()
     },
   },
   {
@@ -73,7 +73,7 @@ test.describe('automated accessibility (axe)', () => {
       await installApiMock(page)
       await page.goto(target.path)
       await target.ready(page)
-      await waitForNetworkIdle(page)
+      if (target.path !== '/traffic') await waitForNetworkIdle(page)
       await expectNoAxeViolations(page, `${target.path} (${test.info().project.name})`)
     })
   }

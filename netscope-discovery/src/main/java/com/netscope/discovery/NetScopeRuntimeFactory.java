@@ -39,10 +39,12 @@ import com.netscope.storage.SqliteTrafficRepository;
 import com.netscope.storage.SqliteTrafficMeasurementDomainRepository;
 import com.netscope.traffic.TrafficAccountingConfiguration;
 import com.netscope.traffic.TrafficAccountingService;
+import com.netscope.traffic.TrafficAuditService;
 import com.netscope.traffic.TrafficBindingService;
 import com.netscope.traffic.TrafficDeviceIdentity;
 import com.netscope.traffic.TrafficQueryService;
 import com.netscope.traffic.TrafficCoverageService;
+import com.netscope.traffic.TrafficReconciliationService;
 
 import java.io.IOException;
 import java.sql.SQLException;
@@ -167,6 +169,9 @@ public final class NetScopeRuntimeFactory {
         TrafficCoverageService trafficCoverageService = new TrafficCoverageService(trafficRepository,
                 domainRepository, collectorConfiguration.staleAfter(),
                 TrafficDomainConfiguration.expectedSegments(), Clock.systemUTC());
+        TrafficAuditService trafficAuditService = new TrafficAuditService(trafficRepository, trafficRepository);
+        TrafficReconciliationService trafficReconciliationService = new TrafficReconciliationService(
+                trafficRepository, domainRepository);
         TrafficCollectorRuntime trafficCollector = null;
         if (collectorConfiguration.enabled()) {
             try {
@@ -226,7 +231,8 @@ public final class NetScopeRuntimeFactory {
                 healthHistory, diagnosticHistory, previousDiagnostic,
                 sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds(),
                 trafficQueryService, trafficCoverageService, trafficBindingService,
-                trafficAccountingConfiguration, trafficCollector);
+                trafficAccountingConfiguration, trafficCollector, trafficAuditService,
+                trafficReconciliationService);
     }
 
     private record RuntimeImpl(
@@ -250,7 +256,9 @@ public final class NetScopeRuntimeFactory {
             TrafficCoverageService trafficCoverageService,
             TrafficBindingService trafficBindingService,
             TrafficAccountingConfiguration trafficAccountingConfiguration,
-            TrafficCollectorRuntime trafficCollector
+            TrafficCollectorRuntime trafficCollector,
+            TrafficAuditService trafficAuditService,
+            TrafficReconciliationService trafficReconciliationService
     ) implements NetScopeRuntime {
         private RuntimeImpl {
             networkInterfaces = List.copyOf(networkInterfaces);
@@ -267,6 +275,8 @@ public final class NetScopeRuntimeFactory {
         @Override public com.netscope.traffic.TrafficCoverageAssessment trafficCoverageAssessment() {
             return trafficCoverageService.assess();
         }
+        @Override public TrafficAuditService trafficAuditService() { return trafficAuditService; }
+        @Override public TrafficReconciliationService trafficReconciliationService() { return trafficReconciliationService; }
         @Override public TrafficBindingService trafficBindingService() { return trafficBindingService; }
         @Override public TrafficAccountingConfiguration trafficAccountingConfiguration() {
             return trafficAccountingConfiguration;

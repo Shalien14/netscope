@@ -21,6 +21,13 @@ import com.netscope.api.dto.TrafficUnattributedBreakdownResponse;
 import com.netscope.api.dto.TrafficUnattributedResponse;
 import com.netscope.api.dto.TrafficUsageSummaryResponse;
 import com.netscope.api.dto.TrafficUsageTotalsResponse;
+import com.netscope.api.dto.TrafficAttributionDecisionResponse;
+import com.netscope.api.dto.TrafficSourceSelectionDecisionResponse;
+import com.netscope.api.dto.TrafficReconciliationResponse;
+import com.netscope.api.dto.TrafficComparisonScopeResponse;
+import com.netscope.api.dto.TrafficPeriodComparisonResponse;
+import com.netscope.api.dto.TrafficConfidenceBucketResponse;
+import com.netscope.api.dto.TrafficConfidenceDistributionResponse;
 import com.netscope.traffic.DeviceUsageSort;
 import com.netscope.traffic.TrafficDeviceUsage;
 import com.netscope.traffic.TrafficDeviceUsageDetail;
@@ -37,11 +44,23 @@ import com.netscope.traffic.TrafficUnattributedSummary;
 import com.netscope.traffic.TrafficUsageAggregator;
 import com.netscope.traffic.TrafficUsageSummary;
 import com.netscope.traffic.TrafficUsageTotals;
+import com.netscope.traffic.TrafficAttributionDecision;
+import com.netscope.traffic.TrafficReconciliation;
+import com.netscope.traffic.TrafficSourceSelectionDecision;
+import com.netscope.traffic.TrafficPeriodComparison;
+import com.netscope.traffic.TrafficComparisonScope;
+import com.netscope.traffic.TrafficConfidenceDistribution;
+import com.netscope.traffic.TrafficConfidenceBucket;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.regex.Pattern;
 
 final class TrafficResponseMapper {
+    private static final Pattern SENSITIVE_VALUE = Pattern.compile(
+            "(?i)([\\\"']?(?:authorization|password|passwd|token|secret|api[-_]?key)[\\\"']?\\s*[:=]\\s*[\\\"']?)([^\\\"'\\s&,;]+)");
+    private static final Pattern BEARER_VALUE = Pattern.compile(
+            "(?i)(?:authorization\\s*[:=]\\s*)?bearer\\s+[^\\s,;\\\"']+");
     private TrafficResponseMapper() {}
 
     static TrafficTimeWindowResponse window(TrafficTimeWindow window) {
@@ -141,6 +160,66 @@ final class TrafficResponseMapper {
     static TrafficSourcesResponse sources(Instant now, List<TrafficSourceState> states) {
         return new TrafficSourcesResponse(now, states.size(),
                 states.stream().map(TrafficResponseMapper::source).toList());
+    }
+
+    static TrafficAttributionDecisionResponse attribution(TrafficAttributionDecision value) {
+        return new TrafficAttributionDecisionResponse(value.measurementKey(), value.sourceId(),
+                value.sourceReportedDeviceId(), value.resolvedDeviceId(), value.confidence(), value.reason(),
+                redact(value.evidence()), value.evidenceAt(), value.networkId(), value.segmentId(), value.decidedAt());
+    }
+    static TrafficSourceSelectionDecisionResponse selection(TrafficSourceSelectionDecision value) {
+        return new TrafficSourceSelectionDecisionResponse(value.domainId(), value.direction(),
+                value.selectedSourceId(), redact(value.selectionReason()), value.validFrom(), value.validUntil(),
+                value.rejectedSources().stream().map(rejection -> new com.netscope.traffic.TrafficSourceSelectionRejection(
+                        rejection.sourceId(), redact(rejection.reason()))).toList(), value.decidedAt(), value.decisionId());
+    }
+
+    static TrafficSourceSelectionDecisionResponse selection(TrafficSourceSelectionDecision value, long decisionId) {
+        return new TrafficSourceSelectionDecisionResponse(value.domainId(), value.direction(),
+                value.selectedSourceId(), redact(value.selectionReason()), value.validFrom(), value.validUntil(),
+                value.rejectedSources().stream().map(rejection -> new com.netscope.traffic.TrafficSourceSelectionRejection(
+                        rejection.sourceId(), redact(rejection.reason()))).toList(), value.decidedAt(), decisionId);
+    }
+    private static String redact(String value) {
+        if (value == null) return null;
+        String bearerRedacted = BEARER_VALUE.matcher(value).replaceAll("Authorization: Bearer [REDACTED]");
+        return SENSITIVE_VALUE.matcher(bearerRedacted).replaceAll(match -> match.group(1) + "[REDACTED]");
+    }
+    static TrafficReconciliationResponse reconciliation(TrafficReconciliation value) {
+        return new TrafficReconciliationResponse(value.generatedAt(), value.fromInclusive(), value.toInclusive(),
+                value.comparable(), usageTotals(value.aggregate()), usageTotals(value.attributed()),
+                usageTotals(value.unattributed()), value.uploadDifference(), value.downloadDifference(),
+                value.measuredCoverage(), value.sourceIds(), value.detail());
+    }
+    private static TrafficUsageTotalsResponse usageTotals(com.netscope.traffic.TrafficAggregate value) {
+        return new TrafficUsageTotalsResponse(value.hasMeasurements() ? com.netscope.traffic.TrafficValueKind.MEASURED
+                : com.netscope.traffic.TrafficValueKind.UNSUPPORTED, value.uploadBytes(), value.downloadBytes(),
+                value.measurementCount(), value.lastMeasuredAt(), false, null);
+    }
+
+    static TrafficPeriodComparisonResponse comparison(TrafficPeriodComparison value) {
+        return new TrafficPeriodComparisonResponse(value.generatedAt(), value.period(),
+                value.windows().timezone(), window(value.windows().current()), window(value.windows().previous()),
+                value.scopes().stream().map(TrafficResponseMapper::comparisonScope).toList());
+    }
+
+    private static TrafficComparisonScopeResponse comparisonScope(TrafficComparisonScope value) {
+        return new TrafficComparisonScopeResponse(value.scope(), value.currentAvailable(),
+                value.previousAvailable(), value.current().uploadBytes(), value.current().downloadBytes(),
+                value.current().measurementCount(), value.previous().uploadBytes(), value.previous().downloadBytes(),
+                value.previous().measurementCount(), value.uploadDifference(), value.downloadDifference(),
+                value.uploadPercentageChange(), value.downloadPercentageChange(), value.detail());
+    }
+
+    static TrafficConfidenceDistributionResponse confidenceDistribution(TrafficConfidenceDistribution value) {
+        return new TrafficConfidenceDistributionResponse(value.generatedAt(), value.period(), window(value.window()),
+                value.available(), value.availability().name(), value.detail(), value.buckets().stream()
+                        .map(TrafficResponseMapper::confidenceBucket).toList());
+    }
+
+    private static TrafficConfidenceBucketResponse confidenceBucket(TrafficConfidenceBucket value) {
+        return new TrafficConfidenceBucketResponse(value.category(), value.confidence(), value.unattributed(),
+                value.uploadBytes(), value.downloadBytes(), value.measurementCount());
     }
 
     static TrafficCoverageResponse coverage(TrafficCoverageAssessment assessment) {

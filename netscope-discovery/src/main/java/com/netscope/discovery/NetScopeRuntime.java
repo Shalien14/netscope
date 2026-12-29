@@ -16,6 +16,8 @@ import com.netscope.traffic.TrafficAccountingConfiguration;
 import com.netscope.traffic.TrafficBindingService;
 import com.netscope.traffic.TrafficQueryService;
 import com.netscope.traffic.TrafficCoverageAssessment;
+import com.netscope.traffic.TrafficAuditService;
+import com.netscope.traffic.TrafficReconciliationService;
 
 import java.time.Instant;
 import java.util.List;
@@ -61,6 +63,14 @@ public interface NetScopeRuntime extends AutoCloseable {
 
     /** Current read-only capability and measurement-coverage assessment. */
     TrafficCoverageAssessment trafficCoverageAssessment();
+
+    default TrafficAuditService trafficAuditService() {
+        throw new UnsupportedOperationException("traffic audit service is not configured");
+    }
+
+    default TrafficReconciliationService trafficReconciliationService() {
+        throw new UnsupportedOperationException("traffic reconciliation service is not configured");
+    }
 
     /** Time-bounded address binding management used by the runtime composition root. */
     TrafficBindingService trafficBindingService();

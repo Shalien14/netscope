@@ -9,11 +9,20 @@ import com.netscope.api.dto.TrafficRatesResponse;
 import com.netscope.api.dto.TrafficSourcesResponse;
 import com.netscope.api.dto.TrafficUnattributedResponse;
 import com.netscope.api.dto.TrafficUsageSummaryResponse;
+import com.netscope.api.dto.TrafficAttributionDecisionResponse;
+import com.netscope.api.dto.TrafficSourceSelectionDecisionResponse;
+import com.netscope.api.dto.TrafficReconciliationResponse;
+import com.netscope.api.dto.TrafficPeriodComparisonResponse;
+import com.netscope.api.dto.TrafficConfidenceDistributionResponse;
+import com.netscope.api.dto.TrafficAuditPageResponse;
 import com.netscope.discovery.NetScopeRuntime;
 import com.netscope.traffic.DeviceUsageSort;
 import com.netscope.traffic.TrafficHistoryResolution;
 import com.netscope.traffic.TrafficPeriod;
 import com.netscope.traffic.TrafficQueryService;
+import com.netscope.traffic.TrafficAuditPage;
+import com.netscope.traffic.TrafficAttributionDecision;
+import com.netscope.traffic.TrafficSourceSelectionDecision;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -58,6 +67,21 @@ public class TrafficController {
             @Parameter(description = "Period: day, week, month, or total")
             @RequestParam(name = "period", defaultValue = "day") String period) {
         return TrafficResponseMapper.summary(service().summary(TrafficPeriod.parse(period)));
+    }
+
+    @GetMapping("/comparison")
+    @Operation(summary = "Compare an elapsed day, week, or month with the preceding equivalent period")
+    public TrafficPeriodComparisonResponse comparison(
+            @RequestParam(name = "period", defaultValue = "day") String period) {
+        return TrafficResponseMapper.comparison(service().comparison(TrafficPeriod.parse(period)));
+    }
+
+    @GetMapping("/confidence-distribution")
+    @Operation(summary = "Get traffic distribution by persisted attribution confidence")
+    public TrafficConfidenceDistributionResponse confidenceDistribution(
+            @RequestParam(name = "period", defaultValue = "day") String period) {
+        return TrafficResponseMapper.confidenceDistribution(
+                service().confidenceDistribution(TrafficPeriod.parse(period)));
     }
 
     @GetMapping("/rates")
@@ -151,6 +175,75 @@ public class TrafficController {
         return TrafficResponseMapper.coverage(runtime.trafficCoverageAssessment());
     }
 
+    @GetMapping("/attribution/decisions")
+    @Operation(summary = "List persisted attribution decisions; page/pageSize provide stable snapshot pagination")
+    public Object attributionDecisions(
+            @RequestParam(name = "limit", required = false) String limit,
+            @RequestParam(name = "page", required = false) String page,
+            @RequestParam(name = "pageSize", required = false) String pageSize,
+            @RequestParam(name = "snapshotAt", required = false) String snapshotAt) {
+        if (page == null && pageSize == null && snapshotAt == null) {
+            return runtime.trafficAuditService().attributionDecisions(parseAuditLimit(limit == null ? "100" : limit)).stream()
+                    .map(TrafficResponseMapper::attribution).toList();
+        }
+        int parsedPage = parsePage(page);
+        int parsedPageSize = parsePageSize(pageSize);
+        Instant snapshot = parseSnapshot(snapshotAt);
+        TrafficAuditPage<TrafficAttributionDecision> result = runtime.trafficAuditService()
+                .attributionPage(parsedPage, parsedPageSize, snapshot);
+        return new TrafficAuditPageResponse<>(result.items().stream().map(TrafficResponseMapper::attribution).toList(),
+                result.page(), result.pageSize(), result.hasMore(), result.snapshotAt());
+    }
+
+    @GetMapping("/attribution/decisions/{measurementKey}")
+    @Operation(summary = "Get one persisted attribution decision")
+    public TrafficAttributionDecisionResponse attributionDecision(@PathVariable String measurementKey) {
+        return runtime.trafficAuditService().attributionDecision(measurementKey)
+                .map(TrafficResponseMapper::attribution)
+                .orElseThrow(() -> new ApiResourceNotFoundException("Attribution decision"));
+    }
+
+    @GetMapping("/source-selection/decisions")
+    @Operation(summary = "List persisted source-selection decisions; page/pageSize provide stable snapshot pagination")
+    public Object sourceSelectionDecisions(
+            @RequestParam String domainId, @RequestParam(name = "limit", required = false) String limit,
+            @RequestParam(name = "page", required = false) String page,
+            @RequestParam(name = "pageSize", required = false) String pageSize,
+            @RequestParam(name = "snapshotAt", required = false) String snapshotAt) {
+        if (page == null && pageSize == null && snapshotAt == null) {
+            return runtime.trafficAuditService().sourceSelectionDecisions(domainId, parseAuditLimit(limit == null ? "100" : limit)).stream()
+                    .map(TrafficResponseMapper::selection).toList();
+        }
+        int parsedPage = parsePage(page);
+        int parsedPageSize = parsePageSize(pageSize);
+        Instant snapshot = parseSnapshot(snapshotAt);
+        TrafficAuditPage<TrafficSourceSelectionDecision> result = runtime.trafficAuditService()
+                .sourceSelectionPage(domainId, parsedPage, parsedPageSize, snapshot);
+        return new TrafficAuditPageResponse<>(result.items().stream().map(TrafficResponseMapper::selection).toList(),
+                result.page(), result.pageSize(), result.hasMore(), result.snapshotAt());
+    }
+
+    @GetMapping("/source-selection/decisions/{decisionId}")
+    @Operation(summary = "Get one persisted source-selection decision")
+    public TrafficSourceSelectionDecisionResponse sourceSelectionDecision(@PathVariable String decisionId) {
+        long id = parseDecisionId(decisionId);
+        return runtime.trafficAuditService().sourceSelectionDecision(id)
+                .map(value -> TrafficResponseMapper.selection(value, id))
+                .orElseThrow(() -> new ApiResourceNotFoundException("Source-selection decision"));
+    }
+
+    @GetMapping("/reconciliation")
+    @Operation(summary = "Reconcile compatible aggregate, attributed, and unattributed traffic")
+    public TrafficReconciliationResponse reconciliation(
+            @RequestParam(required = false) String domainId,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to) {
+        Instant parsedTo = to == null || to.isBlank() ? Instant.now() : parseInstant(to, "to");
+        Instant parsedFrom = from == null || from.isBlank() ? parsedTo.minus(Duration.ofDays(1)) : parseInstant(from, "from");
+        return TrafficResponseMapper.reconciliation(runtime.trafficReconciliationService()
+                .reconcile(domainId, parsedFrom, parsedTo, Instant.now()));
+    }
+
     private TrafficQueryService service() {
         return runtime.trafficQueryService();
     }
@@ -173,6 +266,53 @@ public class TrafficController {
             throw new IllegalArgumentException("limit must be between 1 and " + MAX_DEVICE_LIMIT);
         }
         return value;
+    }
+
+    private static int parseAuditLimit(String raw) {
+        int value;
+        try { value = Integer.parseInt(raw == null ? "" : raw.trim()); }
+        catch (NumberFormatException exception) { throw new IllegalArgumentException("limit must be an integer"); }
+        if (value < 1 || value > 1000) throw new IllegalArgumentException("limit must be between 1 and 1000");
+        return value;
+    }
+
+    private static int parsePage(String raw) {
+        if (raw == null || raw.isBlank()) return 1;
+        try {
+            int value = Integer.parseInt(raw.trim());
+            if (value < 1) throw new IllegalArgumentException("page must be at least 1");
+            return value;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("page must be an integer");
+        }
+    }
+
+    private static int parsePageSize(String raw) {
+        if (raw == null || raw.isBlank()) return com.netscope.traffic.TrafficAuditService.MAX_PAGE_SIZE;
+        try {
+            int value = Integer.parseInt(raw.trim());
+            if (value < 1 || value > com.netscope.traffic.TrafficAuditService.MAX_PAGE_SIZE) {
+                throw new IllegalArgumentException("pageSize must be between 1 and " + com.netscope.traffic.TrafficAuditService.MAX_PAGE_SIZE);
+            }
+            return value;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("pageSize must be an integer");
+        }
+    }
+
+    private static Instant parseSnapshot(String raw) {
+        if (raw == null || raw.isBlank()) return Instant.now();
+        return parseInstant(raw, "snapshotAt");
+    }
+
+    private static long parseDecisionId(String raw) {
+        try {
+            long value = Long.parseLong(raw == null ? "" : raw.trim());
+            if (value < 1) throw new IllegalArgumentException("decisionId must be positive");
+            return value;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("decisionId must be a positive integer");
+        }
     }
 
     private static UUID parseUuid(String raw, String name) {

@@ -17,6 +17,8 @@ import com.netscope.traffic.TrafficSourceType;
 import com.netscope.traffic.TrafficValueKind;
 import com.netscope.traffic.TrafficAttributionConfidence;
 import com.netscope.traffic.TrafficAttributionDecision;
+import com.netscope.traffic.TrafficConfidenceBucket;
+import com.netscope.traffic.TrafficUnattributedMeasurement;
 import com.netscope.traffic.TrafficSourceSelectionDecision;
 import com.netscope.traffic.TrafficSourceSelectionRejection;
 import com.netscope.traffic.TrafficUnattributedReason;
@@ -34,6 +36,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SqliteTrafficRepositoryTest {
     @TempDir
@@ -89,7 +92,55 @@ class SqliteTrafficRepositoryTest {
                 "domain-1", TrafficCounterDirection.BOTH, "router", "selected authoritative source",
                 at, at.plusSeconds(60), List.of(new TrafficSourceSelectionRejection("interface-1", "overlap")), at);
         repository.saveSourceSelection(selection);
-        assertEquals(selection, repository.findSourceSelectionHistory("domain-1", 10).getFirst());
+        var persistedSelection = repository.findSourceSelectionHistory("domain-1", 10).getFirst();
+        assertEquals(1L, persistedSelection.decisionId());
+        assertEquals(selection.domainId(), persistedSelection.domainId());
+        assertEquals(selection.selectedSourceId(), persistedSelection.selectedSourceId());
+        assertEquals(1L, repository.findSourceSelectionDecision(1).orElseThrow().decisionId());
+        assertTrue(repository.findSourceSelectionDecision(99).isEmpty());
+    }
+
+    @Test
+    void auditHistoryPagesHaveStableTieBreakingAndSnapshotBoundaries() throws Exception {
+        DatabaseInitializer initializer = new DatabaseInitializer(tempDir.resolve("audit-pages.db"));
+        SqliteTrafficRepository repository = new SqliteTrafficRepository(initializer);
+        Instant at = Instant.parse("2026-01-01T00:00:00Z");
+        for (String key : List.of("a", "c", "b")) {
+            repository.saveAttributionDecision(new TrafficAttributionDecision(key, "router", null, null,
+                    TrafficAttributionConfidence.VERIFIED, null, "controlled evidence", at, "home", "lan", at));
+        }
+        assertEquals(List.of("c", "b"), repository.findAttributionDecisions(1, 2, at).stream()
+                .map(TrafficAttributionDecision::measurementKey).toList());
+        assertEquals(List.of("a"), repository.findAttributionDecisions(2, 2, at).stream()
+                .map(TrafficAttributionDecision::measurementKey).toList());
+        assertTrue(repository.findAttributionDecisions(3, 2, at).isEmpty());
+        assertTrue(repository.findAttributionDecisions(1, 2, at.minusSeconds(1)).isEmpty());
+    }
+
+    @Test
+    void auditPaginationUsesNumericNanosecondOrderingAndSnapshotBoundaries() throws Exception {
+        DatabaseInitializer initializer = new DatabaseInitializer(tempDir.resolve("audit-nanos.db"));
+        SqliteTrafficRepository repository = new SqliteTrafficRepository(initializer);
+        Instant wholeSecond = Instant.parse("2026-01-01T00:00:00Z");
+        Instant oneNano = Instant.parse("2026-01-01T00:00:00.000000001Z");
+        Instant nineNanos = Instant.parse("2026-01-01T00:00:00.000000009Z");
+        for (var entry : List.of(List.of("whole", wholeSecond), List.of("one", oneNano), List.of("nine", nineNanos))) {
+            repository.saveAttributionDecision(new TrafficAttributionDecision((String) entry.get(0), "router", null, null,
+                    TrafficAttributionConfidence.VERIFIED, null, "controlled evidence", (Instant) entry.get(1),
+                    "home", "lan", (Instant) entry.get(1)));
+        }
+        assertEquals(List.of("nine", "one", "whole"), repository.findAttributionDecisions(1, 3, nineNanos)
+                .stream().map(TrafficAttributionDecision::measurementKey).toList());
+        assertEquals(List.of("one", "whole"), repository.findAttributionDecisions(1, 2, oneNano)
+                .stream().map(TrafficAttributionDecision::measurementKey).toList());
+
+        Instant snapshot = Instant.parse("2026-01-01T00:00:00.000000001Z");
+        for (String id : List.of("first", "second")) {
+            repository.saveSourceSelection(new TrafficSourceSelectionDecision(
+                    "domain-nanos", TrafficCounterDirection.BOTH, "router", "controlled reason",
+                    snapshot, snapshot, List.of(), snapshot));
+        }
+        assertEquals(2, repository.findSourceSelectionHistory("domain-nanos", 1, 10, snapshot).size());
     }
 
     @Test
@@ -177,6 +228,45 @@ class SqliteTrafficRepositoryTest {
         assertEquals(1, unattributed.measurementCount());
         assertEquals(TrafficAttributionConfidence.UNATTRIBUTED,
                 repository.findRecentAttributionDecisions(10).getFirst().confidence());
+    }
+
+    @Test
+    void confidenceDistributionCountsEachPersistedMeasurementOnceAndKeepsUnattributedSeparate() throws Exception {
+        DatabaseInitializer initializer = new DatabaseInitializer(tempDir.resolve("confidence.db"));
+        SqliteTrafficRepository repository = new SqliteTrafficRepository(initializer);
+        Instant start = Instant.parse("2026-01-01T00:00:00Z");
+        Instant end = start.plusSeconds(10);
+        UUID device = UUID.fromString("00000000-0000-0000-0000-000000000020");
+        TrafficCounterCheckpoint checkpoint = new TrafficCounterCheckpoint("router", "client", end,
+                10_000_000_000L, 100L, 50L, TrafficCounterDirection.BOTH, CounterWidth.BITS_64,
+                null, null, device, "client");
+        TrafficIntervalMeasurement measurement = new TrafficIntervalMeasurement(
+                "device-measurement", "router", "client", TrafficMeasurementScope.DEVICE, device,
+                TrafficValueKind.MEASURED, com.netscope.traffic.AttributionMethod.ROUTER_CLIENT,
+                MeasurementConfidence.HIGH, 40L, 20L, start, end, 10_000_000_000L, end, "client");
+        TrafficUnattributedMeasurement unattributed = new TrafficUnattributedMeasurement(
+                "unattributed-measurement", "router", "unknown", "unknown",
+                TrafficUnattributedReason.NO_BINDING, MeasurementConfidence.UNKNOWN,
+                5L, 2L, start, end, 10_000_000_000L, end);
+        repository.applyAccounting(AccountingCommit.measurement(checkpoint, measurement));
+        repository.applyAccounting(AccountingCommit.unattributed(checkpoint, unattributed));
+        repository.applyAccounting(AccountingCommit.measurement(checkpoint, measurement));
+        repository.saveAttributionDecision(new TrafficAttributionDecision(
+                "router|client|ATTRIBUTION|" + end.getEpochSecond() + "." + end.getNano(),
+                "router", "client", device, TrafficAttributionConfidence.VERIFIED, null,
+                "fixture", end, "home", "lan", end));
+
+        List<TrafficConfidenceBucket> buckets = repository.findAttributionConfidenceBuckets(start, end);
+
+        assertEquals(2, buckets.size());
+        assertEquals(1, buckets.stream().filter(bucket -> bucket.category().equals("VERIFIED"))
+                .findFirst().orElseThrow().measurementCount());
+        assertEquals(40L, buckets.stream().filter(bucket -> bucket.category().equals("VERIFIED"))
+                .findFirst().orElseThrow().uploadBytes());
+        assertEquals(1, buckets.stream().filter(bucket -> bucket.unattributed()).findFirst()
+                .orElseThrow().measurementCount());
+        assertEquals(5L, buckets.stream().filter(bucket -> bucket.unattributed()).findFirst()
+                .orElseThrow().uploadBytes());
     }
 
     private static TrafficSource deviceSource(String id) {

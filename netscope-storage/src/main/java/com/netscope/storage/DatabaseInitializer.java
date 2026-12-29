@@ -6,7 +6,9 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
@@ -82,7 +84,7 @@ public final class DatabaseInitializer {
     );
 
     /** Versioned, additive traffic schema. Never alters pre-existing device/health/Sentinel tables. */
-    public static final int TRAFFIC_SCHEMA_VERSION = 3;
+    public static final int TRAFFIC_SCHEMA_VERSION = 4;
 
     private static final List<String> TRAFFIC_SCHEMA_V1 = List.of(
             "CREATE TABLE IF NOT EXISTS traffic_sources (" +
@@ -179,6 +181,13 @@ public final class DatabaseInitializer {
                     "ON traffic_source_selection_history(domain_id, decided_at DESC)"
     );
 
+    private static final List<String> TRAFFIC_SCHEMA_V4 = List.of(
+            "ALTER TABLE traffic_attribution_decisions ADD COLUMN decided_epoch_second INTEGER",
+            "ALTER TABLE traffic_attribution_decisions ADD COLUMN decided_nano INTEGER",
+            "ALTER TABLE traffic_source_selection_history ADD COLUMN decided_epoch_second INTEGER",
+            "ALTER TABLE traffic_source_selection_history ADD COLUMN decided_nano INTEGER"
+    );
+
     private final Path databasePath;
 
     public DatabaseInitializer() {
@@ -227,6 +236,22 @@ public final class DatabaseInitializer {
             if (version < 3) for (String sql : TRAFFIC_SCHEMA_V3) {
                 try (PreparedStatement statement = connection.prepareStatement(sql)) { statement.execute(); }
             }
+            if (version < 4) {
+                for (String sql : TRAFFIC_SCHEMA_V4) {
+                    try (PreparedStatement statement = connection.prepareStatement(sql)) { statement.execute(); }
+                }
+                backfillAuditTimestamps(connection);
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "CREATE INDEX IF NOT EXISTS idx_traffic_attribution_decisions_decided_numeric " +
+                                "ON traffic_attribution_decisions(decided_epoch_second DESC, decided_nano DESC, measurement_key DESC)")) {
+                    statement.execute();
+                }
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "CREATE INDEX IF NOT EXISTS idx_traffic_source_selection_decided_numeric " +
+                                "ON traffic_source_selection_history(domain_id, decided_epoch_second DESC, decided_nano DESC, selection_id DESC)")) {
+                    statement.execute();
+                }
+            }
             try (PreparedStatement statement = connection.prepareStatement(
                     "PRAGMA user_version = " + TRAFFIC_SCHEMA_VERSION)) {
                 statement.execute();
@@ -237,6 +262,39 @@ public final class DatabaseInitializer {
             throw exception;
         } finally {
             connection.setAutoCommit(previousAutoCommit);
+        }
+    }
+
+    private static void backfillAuditTimestamps(Connection connection) throws SQLException {
+        try (PreparedStatement read = connection.prepareStatement(
+                "SELECT measurement_key, decided_at FROM traffic_attribution_decisions");
+             ResultSet rows = read.executeQuery();
+             PreparedStatement update = connection.prepareStatement(
+                     "UPDATE traffic_attribution_decisions SET decided_epoch_second = ?, decided_nano = ? " +
+                             "WHERE measurement_key = ?")) {
+            while (rows.next()) {
+                Instant timestamp = Instant.parse(rows.getString("decided_at"));
+                update.setLong(1, timestamp.getEpochSecond());
+                update.setInt(2, timestamp.getNano());
+                update.setString(3, rows.getString("measurement_key"));
+                update.addBatch();
+            }
+            update.executeBatch();
+        }
+        try (PreparedStatement read = connection.prepareStatement(
+                "SELECT selection_id, decided_at FROM traffic_source_selection_history");
+             ResultSet rows = read.executeQuery();
+             PreparedStatement update = connection.prepareStatement(
+                     "UPDATE traffic_source_selection_history SET decided_epoch_second = ?, decided_nano = ? " +
+                             "WHERE selection_id = ?")) {
+            while (rows.next()) {
+                Instant timestamp = Instant.parse(rows.getString("decided_at"));
+                update.setLong(1, timestamp.getEpochSecond());
+                update.setInt(2, timestamp.getNano());
+                update.setLong(3, rows.getLong("selection_id"));
+                update.addBatch();
+            }
+            update.executeBatch();
         }
     }
 

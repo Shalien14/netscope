@@ -18,6 +18,12 @@ import type {
   TrafficSourcesResponse,
   TrafficUnattributedResponse,
   TrafficUsageSummary,
+  TrafficCoverageResponse,
+  TrafficReconciliationResponse,
+  TrafficPeriodComparisonResponse,
+  TrafficConfidenceDistributionResponse,
+  TrafficAttributionDecisionResponse,
+  TrafficSourceSelectionDecisionResponse,
 } from '../../src/types/api'
 
 export type ApiRouteName =
@@ -37,6 +43,12 @@ export type ApiRouteName =
   | 'trafficHistory'
   | 'trafficUnattributed'
   | 'trafficSources'
+  | 'trafficCoverage'
+  | 'trafficReconciliation'
+  | 'trafficComparison'
+  | 'trafficConfidenceDistribution'
+  | 'trafficAttributionDecisions'
+  | 'trafficSourceSelectionDecisions'
 
 export interface ApiData {
   system: SystemResponse
@@ -55,6 +67,12 @@ export interface ApiData {
   trafficHistory: TrafficHistoryResponse
   trafficUnattributed: TrafficUnattributedResponse
   trafficSources: TrafficSourcesResponse
+  trafficCoverage: TrafficCoverageResponse
+  trafficReconciliation: TrafficReconciliationResponse
+  trafficComparison: TrafficPeriodComparisonResponse
+  trafficConfidenceDistribution: TrafficConfidenceDistributionResponse
+  trafficAttributionDecisions: TrafficAttributionDecisionResponse[]
+  trafficSourceSelectionDecisions: TrafficSourceSelectionDecisionResponse[]
 }
 
 export interface MockContext {
@@ -369,6 +387,12 @@ export function buildApiData(now: number = Date.now()): ApiData {
     trafficHistory: { generatedAt: latestTs, resolution: 'hour', window: { from: oldestTs, toInclusive: latestTs }, scope: 'HOST_TRAFFIC', valueKind: 'MEASURED', detail: 'No measured traffic in this range.', bucketCount: 0, buckets: [] },
     trafficUnattributed: { generatedAt: latestTs, period: 'day', window: { from: oldestTs, toInclusive: latestTs }, valueKind: 'UNATTRIBUTED', measurementCount: 0, stale: false, detail: 'No unattributed traffic was recorded.', byReason: [], bySource: [] },
     trafficSources: { generatedAt: latestTs, count: 1, sources: [{ sourceId: 'macos-netstat', type: 'MACOS_INTERFACE', scope: 'HOST_TRAFFIC', displayName: 'macOS interface counters', capabilities: { perDevice: false, directional: true, ipv6: true, cumulativeCounters: true, requiresElevatedPrivileges: false }, health: { status: 'ACTIVE', lastAttemptAt: latestTs, lastSuccessAt: latestTs }, firstSeenAt: latestTs, lastSeenAt: latestTs }] },
+    trafficCoverage: { assessedAt: latestTs, capabilityStatus: 'PARTIAL', coverageStatus: 'PARTIAL', domains: [], gaps: [], overlaps: [] },
+    trafficReconciliation: { generatedAt: latestTs, fromInclusive: oldestTs, toInclusive: latestTs, comparable: false, aggregate: { valueKind: 'UNSUPPORTED', measurementCount: 0, stale: false }, attributed: { valueKind: 'UNSUPPORTED', measurementCount: 0, stale: false }, unattributed: { valueKind: 'UNSUPPORTED', measurementCount: 0, stale: false }, sourceIds: [], detail: 'No comparable measurement domain is configured.' },
+    trafficComparison: { generatedAt: latestTs, period: 'day', timezone: 'UTC', currentWindow: { from: oldestTs, toInclusive: latestTs }, previousWindow: { from: oldestTs, toInclusive: latestTs }, scopes: [{ scope: 'HOST_TRAFFIC', currentAvailable: false, previousAvailable: false, currentMeasurementCount: 0, previousMeasurementCount: 0, detail: 'No measured comparison data.' }] },
+    trafficConfidenceDistribution: { generatedAt: latestTs, period: 'day', window: { from: oldestTs, toInclusive: latestTs }, available: false, detail: 'No attribution data is available.', buckets: [] },
+    trafficAttributionDecisions: [],
+    trafficSourceSelectionDecisions: [],
   }
 }
 
@@ -388,6 +412,12 @@ const ROUTE_BY_PATH: Record<string, ApiRouteName> = {
   'traffic/history': 'trafficHistory',
   'traffic/unattributed': 'trafficUnattributed',
   'traffic/sources': 'trafficSources',
+  'traffic/coverage': 'trafficCoverage',
+  'traffic/reconciliation': 'trafficReconciliation',
+  'traffic/comparison': 'trafficComparison',
+  'traffic/confidence-distribution': 'trafficConfidenceDistribution',
+  'traffic/attribution/decisions': 'trafficAttributionDecisions',
+  'traffic/source-selection/decisions': 'trafficSourceSelectionDecisions',
 }
 
 function capHistory<T>(items: T[], url: URL, defaultLimit: number) {
@@ -405,6 +435,18 @@ function defaultBody(name: ApiRouteName, url: URL, data: ApiData): MockResponse 
   if (name === 'diagnosticHistory') {
     const { limit, items } = capHistory(data.diagnosticHistory.reports, url, 20)
     return { kind: 'json', body: { limit, count: data.diagnosticHistory.count, reports: items } }
+  }
+  if (name === 'trafficAttributionDecisions' && (url.searchParams.has('page') || url.searchParams.has('pageSize') || url.searchParams.has('snapshotAt'))) {
+    const page = Number(url.searchParams.get('page') ?? 1)
+    const pageSize = Number(url.searchParams.get('pageSize') ?? 10)
+    const start = (page - 1) * pageSize
+    return { kind: 'json', body: { items: data.trafficAttributionDecisions.slice(start, start + pageSize), page, pageSize, hasMore: start + pageSize < data.trafficAttributionDecisions.length, snapshotAt: url.searchParams.get('snapshotAt') ?? new Date().toISOString() } }
+  }
+  if (name === 'trafficSourceSelectionDecisions' && (url.searchParams.has('page') || url.searchParams.has('pageSize') || url.searchParams.has('snapshotAt'))) {
+    const page = Number(url.searchParams.get('page') ?? 1)
+    const pageSize = Number(url.searchParams.get('pageSize') ?? 10)
+    const start = (page - 1) * pageSize
+    return { kind: 'json', body: { items: data.trafficSourceSelectionDecisions.slice(start, start + pageSize), page, pageSize, hasMore: start + pageSize < data.trafficSourceSelectionDecisions.length, snapshotAt: url.searchParams.get('snapshotAt') ?? new Date().toISOString() } }
   }
   return { kind: 'json', body: data[name] }
 }
@@ -429,6 +471,11 @@ export async function installApiMock(page: Page, options: InstallApiMockOptions 
     if (detailMatch) {
       name = 'diagnosticDetail'
       detailId = Number(detailMatch[1])
+    }
+    const sourceSelectionDetailMatch = /^traffic\/source-selection\/decisions\/(\d+)$/.exec(rest)
+    if (sourceSelectionDetailMatch) {
+      name = 'trafficSourceSelectionDecisions'
+      detailId = Number(sourceSelectionDetailMatch[1])
     }
 
     if (!name) {
@@ -456,6 +503,11 @@ export async function installApiMock(page: Page, options: InstallApiMockOptions 
       result = report
         ? { kind: 'json', body: report }
         : { kind: 'error', status: 404, code: 'NOT_FOUND', message: `Diagnostic report ${detailId} was not found.` }
+    } else if (name === 'trafficSourceSelectionDecisions' && detailId !== undefined) {
+      const decision = data.trafficSourceSelectionDecisions[detailId - 1]
+      result = decision
+        ? { kind: 'json', body: { ...decision, decisionId: decision.decisionId ?? detailId } }
+        : { kind: 'error', status: 404, code: 'NOT_FOUND', message: `Source-selection decision ${detailId} was not found.` }
     } else {
       result = defaultBody(name, url, data)
     }

@@ -109,7 +109,7 @@ test.describe('pages across desktop, tablet, and mobile viewports', () => {
       await page.goto(pageCase.path)
       await expect(page.getByRole('heading', { level: 1, name: pageCase.title })).toBeVisible()
       await pageCase.ready(page)
-      await waitForNetworkIdle(page)
+      if (pageCase.path !== '/traffic') await waitForNetworkIdle(page)
 
       await expectNoHorizontalOverflow(page, `${pageCase.path} at ${test.info().project.name}`)
 

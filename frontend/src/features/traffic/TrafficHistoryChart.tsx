@@ -26,22 +26,22 @@ const tooltipStyle = {
   fontSize: 12,
 }
 
-export function toChartPoints(buckets: TrafficHistoryBucket[]): TrafficChartPoint[] {
+export function toChartPoints(buckets: TrafficHistoryBucket[], resolution: 'hour' | 'day' = 'hour'): TrafficChartPoint[] {
   return buckets.map((bucket) => ({
-    label: formatTime(bucket.bucketStart, { hour: '2-digit', minute: '2-digit' }),
+    label: formatTime(bucket.bucketStart, resolution === 'day' ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' }),
     timestamp: bucket.bucketStart,
     upload: bucket.uploadBytes,
     download: bucket.downloadBytes,
   }))
 }
 
-export default function TrafficHistoryChart({ buckets }: { buckets: TrafficHistoryBucket[] }) {
-  const points = toChartPoints(buckets)
+export default function TrafficHistoryChart({ buckets, resolution = 'hour' }: { buckets: TrafficHistoryBucket[]; resolution?: 'hour' | 'day' }) {
+  const points = toChartPoints(buckets, resolution)
   return (
     <div
       className="traffic-chart"
       role="img"
-      aria-label={`Traffic history chart with ${buckets.length} measured hourly buckets`}
+      aria-label={`Traffic history chart with ${buckets.length} measured ${resolution} buckets`}
       aria-describedby="traffic-history-chart-description"
     >
       <ResponsiveContainer width="100%" height="100%">

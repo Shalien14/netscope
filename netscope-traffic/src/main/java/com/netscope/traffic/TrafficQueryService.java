@@ -32,6 +32,7 @@ public final class TrafficQueryService {
 
     private final TrafficQueryRepository repository;
     private final TrafficRateCalculator rateCalculator;
+    private final TrafficComparisonService comparisonService;
     private final Clock clock;
 
     public TrafficQueryService(TrafficQueryRepository repository,
@@ -41,6 +42,7 @@ public final class TrafficQueryService {
         Objects.requireNonNull(configuration, "configuration");
         this.rateCalculator = new TrafficRateCalculator(configuration.staleAfter());
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.comparisonService = new TrafficComparisonService(repository, clock);
     }
 
     public TrafficUsageSummary summary(TrafficPeriod period) {
@@ -326,6 +328,49 @@ public final class TrafficQueryService {
 
     public List<TrafficSourceState> sources() {
         return repository.findSourceStates();
+    }
+
+    public TrafficConfidenceDistribution confidenceDistribution(TrafficPeriod period) {
+        Objects.requireNonNull(period, "period");
+        Instant now = clock.instant();
+        TrafficTimeWindow window = TrafficUsageAggregator.window(period, now);
+        List<TrafficConfidenceBucket> buckets = repository.findAttributionConfidenceBuckets(
+                window.fromInclusive(), window.toInclusive());
+        TrafficConfidenceAvailability availability;
+        String detail;
+        if (buckets.isEmpty()) {
+            boolean activeDeviceSource = repository.findSourceStates().stream().anyMatch(state ->
+                    state.source().scope() == TrafficSourceScope.DEVICE_ACCOUNTING
+                            && state.source().capabilities().perDevice()
+                            && state.health().status() == TrafficSourceStatus.ACTIVE);
+            availability = activeDeviceSource ? TrafficConfidenceAvailability.NO_MEASUREMENTS
+                    : TrafficConfidenceAvailability.ATTRIBUTION_UNAVAILABLE;
+            detail = activeDeviceSource
+                    ? "No device-attributed or unattributed measurements were recorded in this period."
+                    : "No active per-device measurement capability is available for this period.";
+        } else {
+            boolean zeroBytes = buckets.stream().allMatch(bucket ->
+                    (bucket.uploadBytes() == null || bucket.uploadBytes() == 0)
+                            && (bucket.downloadBytes() == null || bucket.downloadBytes() == 0));
+            boolean allUnclassified = buckets.stream().allMatch(bucket ->
+                    bucket.unattributed() || bucket.confidence() == null);
+            availability = zeroBytes ? TrafficConfidenceAvailability.MEASURED_ZERO_BYTES
+                    : allUnclassified ? TrafficConfidenceAvailability.ATTRIBUTION_UNAVAILABLE
+                    : TrafficConfidenceAvailability.VALID;
+            detail = switch (availability) {
+                case MEASURED_ZERO_BYTES -> "Measured records are present, but their byte totals are zero. Confidence is not upgraded.";
+                case ATTRIBUTION_UNAVAILABLE -> "Measurements are present, but persisted confidence evidence is unavailable. Unattributed records remain explicit.";
+                default -> "Each persisted device or unattributed measurement is counted once; confidence is not upgraded.";
+            };
+        }
+        return new TrafficConfidenceDistribution(now, period, window,
+                availability == TrafficConfidenceAvailability.VALID
+                        || availability == TrafficConfidenceAvailability.MEASURED_ZERO_BYTES,
+                availability, detail, buckets);
+    }
+
+    public TrafficPeriodComparison comparison(TrafficPeriod period) {
+        return comparisonService.compare(period);
     }
 
     private boolean hasActiveSource(List<TrafficSourceState> sources, TrafficSourceScope scope) {

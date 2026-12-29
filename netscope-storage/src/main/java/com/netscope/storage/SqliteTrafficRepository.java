@@ -13,6 +13,7 @@ import com.netscope.traffic.TrafficAddressBinding;
 import com.netscope.traffic.TrafficAggregate;
 import com.netscope.traffic.TrafficCounterCheckpoint;
 import com.netscope.traffic.TrafficCounterDirection;
+import com.netscope.traffic.TrafficConfidenceBucket;
 import com.netscope.traffic.TrafficDeviceUsage;
 import com.netscope.traffic.TrafficIntervalMeasurement;
 import com.netscope.traffic.TrafficMeasurementScope;
@@ -300,12 +301,14 @@ public final class SqliteTrafficRepository
         Objects.requireNonNull(decision, "decision");
         String sql = "INSERT INTO traffic_attribution_decisions(" +
                 "measurement_key, source_id, source_reported_device_id, resolved_device_id, confidence, reason, " +
-                "evidence, evidence_at, network_id, segment_id, decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) " +
+                "evidence, evidence_at, network_id, segment_id, decided_at, decided_epoch_second, decided_nano) " +
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) " +
                 "ON CONFLICT(measurement_key) DO UPDATE SET source_id=excluded.source_id, " +
                 "source_reported_device_id=excluded.source_reported_device_id, resolved_device_id=excluded.resolved_device_id, " +
                 "confidence=excluded.confidence, reason=excluded.reason, evidence=excluded.evidence, " +
                 "evidence_at=excluded.evidence_at, network_id=excluded.network_id, segment_id=excluded.segment_id, " +
-                "decided_at=excluded.decided_at";
+                "decided_at=excluded.decided_at, decided_epoch_second=excluded.decided_epoch_second, " +
+                "decided_nano=excluded.decided_nano";
         try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, decision.measurementKey());
             statement.setString(2, decision.sourceId());
@@ -318,6 +321,8 @@ public final class SqliteTrafficRepository
             statement.setString(9, decision.networkId());
             statement.setString(10, decision.segmentId());
             statement.setString(11, decision.decidedAt().toString());
+            statement.setLong(12, decision.decidedAt().getEpochSecond());
+            statement.setInt(13, decision.decidedAt().getNano());
             statement.executeUpdate();
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to save traffic attribution decision", exception);
@@ -341,7 +346,8 @@ public final class SqliteTrafficRepository
     @Override
     public synchronized List<TrafficAttributionDecision> findRecentAttributionDecisions(int limit) {
         if (limit < 1 || limit > 1000) throw new IllegalArgumentException("limit must be between 1 and 1000");
-        String sql = "SELECT * FROM traffic_attribution_decisions ORDER BY decided_at DESC LIMIT ?";
+        String sql = "SELECT * FROM traffic_attribution_decisions ORDER BY decided_epoch_second DESC, decided_nano DESC, " +
+                "measurement_key DESC LIMIT ?";
         try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setInt(1, limit);
             try (ResultSet results = statement.executeQuery()) {
@@ -351,6 +357,29 @@ public final class SqliteTrafficRepository
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to read traffic attribution decisions", exception);
+        }
+    }
+
+    @Override
+    public synchronized List<TrafficAttributionDecision> findAttributionDecisions(int page, int pageSize, Instant snapshotAt) {
+        if (page < 1 || pageSize < 1 || snapshotAt == null) throw new IllegalArgumentException("invalid attribution page");
+        long offset = (long) (page - 1) * pageSize;
+        String sql = "SELECT * FROM traffic_attribution_decisions WHERE "
+                + "(decided_epoch_second < ? OR (decided_epoch_second = ? AND decided_nano <= ?)) "
+                + "ORDER BY decided_epoch_second DESC, decided_nano DESC, measurement_key DESC LIMIT ? OFFSET ?";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, snapshotAt.getEpochSecond());
+            statement.setLong(2, snapshotAt.getEpochSecond());
+            statement.setInt(3, snapshotAt.getNano());
+            statement.setInt(4, pageSize);
+            statement.setLong(5, offset);
+            try (ResultSet results = statement.executeQuery()) {
+                List<TrafficAttributionDecision> decisions = new ArrayList<>();
+                while (results.next()) decisions.add(readAttributionDecision(results));
+                return List.copyOf(decisions);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to read paged traffic attribution decisions", exception);
         }
     }
 
@@ -369,8 +398,8 @@ public final class SqliteTrafficRepository
     public synchronized void saveSourceSelection(TrafficSourceSelectionDecision decision) {
         Objects.requireNonNull(decision, "decision");
         String sql = "INSERT INTO traffic_source_selection_history(" +
-                "domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, rejected_sources, decided_at) " +
-                "VALUES(?,?,?,?,?,?,?,?)";
+                "domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, rejected_sources, " +
+                "decided_at, decided_epoch_second, decided_nano) VALUES(?,?,?,?,?,?,?,?,?,?)";
         try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, decision.domainId());
             statement.setString(2, decision.direction().name());
@@ -380,6 +409,8 @@ public final class SqliteTrafficRepository
             statement.setString(6, decision.validUntil().toString());
             statement.setString(7, encodeRejections(decision.rejectedSources()));
             statement.setString(8, decision.decidedAt().toString());
+            statement.setLong(9, decision.decidedAt().getEpochSecond());
+            statement.setInt(10, decision.decidedAt().getNano());
             statement.executeUpdate();
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to save traffic source selection", exception);
@@ -390,15 +421,16 @@ public final class SqliteTrafficRepository
     public synchronized List<TrafficSourceSelectionDecision> findSourceSelectionHistory(String domainId, int limit) {
         Objects.requireNonNull(domainId, "domainId");
         if (limit < 1 || limit > 1000) throw new IllegalArgumentException("limit must be between 1 and 1000");
-        String sql = "SELECT domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, " +
+        String sql = "SELECT selection_id, domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, " +
                 "rejected_sources, decided_at FROM traffic_source_selection_history WHERE domain_id = ? " +
-                "ORDER BY decided_at DESC, selection_id DESC LIMIT ?";
+                "ORDER BY decided_epoch_second DESC, decided_nano DESC, selection_id DESC LIMIT ?";
         try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, domainId);
             statement.setInt(2, limit);
             try (ResultSet results = statement.executeQuery()) {
                 List<TrafficSourceSelectionDecision> decisions = new ArrayList<>();
                 while (results.next()) decisions.add(new TrafficSourceSelectionDecision(
+                        results.getLong("selection_id"),
                         results.getString("domain_id"), TrafficCounterDirection.valueOf(results.getString("direction")),
                         results.getString("selected_source_id"), results.getString("selection_reason"),
                         Instant.parse(results.getString("valid_from")), Instant.parse(results.getString("valid_until")),
@@ -408,6 +440,57 @@ public final class SqliteTrafficRepository
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to read traffic source selection history", exception);
         }
+    }
+
+    @Override
+    public synchronized List<TrafficSourceSelectionDecision> findSourceSelectionHistory(
+            String domainId, int page, int pageSize, Instant snapshotAt) {
+        Objects.requireNonNull(domainId, "domainId");
+        if (page < 1 || pageSize < 1 || snapshotAt == null) throw new IllegalArgumentException("invalid source-selection page");
+        long offset = (long) (page - 1) * pageSize;
+        String sql = "SELECT selection_id, domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, "
+                + "rejected_sources, decided_at FROM traffic_source_selection_history "
+                + "WHERE domain_id = ? AND (decided_epoch_second < ? OR "
+                + "(decided_epoch_second = ? AND decided_nano <= ?)) "
+                + "ORDER BY decided_epoch_second DESC, decided_nano DESC, selection_id DESC LIMIT ? OFFSET ?";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, domainId);
+            statement.setLong(2, snapshotAt.getEpochSecond());
+            statement.setLong(3, snapshotAt.getEpochSecond());
+            statement.setInt(4, snapshotAt.getNano());
+            statement.setInt(5, pageSize);
+            statement.setLong(6, offset);
+            try (ResultSet results = statement.executeQuery()) {
+                List<TrafficSourceSelectionDecision> decisions = new ArrayList<>();
+                while (results.next()) decisions.add(readSourceSelectionDecision(results));
+                return List.copyOf(decisions);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to read paged traffic source selections", exception);
+        }
+    }
+
+    @Override
+    public synchronized Optional<TrafficSourceSelectionDecision> findSourceSelectionDecision(long decisionId) {
+        if (decisionId < 1) throw new IllegalArgumentException("decisionId must be positive");
+        String sql = "SELECT selection_id, domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, "
+                + "rejected_sources, decided_at FROM traffic_source_selection_history WHERE selection_id = ?";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, decisionId);
+            try (ResultSet results = statement.executeQuery()) {
+                return results.next() ? Optional.of(readSourceSelectionDecision(results)) : Optional.empty();
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to read traffic source selection", exception);
+        }
+    }
+
+    private static TrafficSourceSelectionDecision readSourceSelectionDecision(ResultSet results) throws SQLException {
+        return new TrafficSourceSelectionDecision(results.getLong("selection_id"), results.getString("domain_id"),
+                TrafficCounterDirection.valueOf(results.getString("direction")),
+                results.getString("selected_source_id"), results.getString("selection_reason"),
+                Instant.parse(results.getString("valid_from")), Instant.parse(results.getString("valid_until")),
+                decodeRejections(results.getString("rejected_sources")), Instant.parse(results.getString("decided_at")));
     }
 
     private static String encodeRejections(List<TrafficSourceSelectionRejection> rejections) {
@@ -720,23 +803,39 @@ public final class SqliteTrafficRepository
     public synchronized TrafficAggregate aggregateScope(
             TrafficMeasurementScope scope, Instant fromInclusive, Instant toInclusive) {
         Objects.requireNonNull(scope, "scope");
-        return aggregateRollups(scope, null, fromInclusive, toInclusive);
+        return aggregateRollups(scope, null, null, fromInclusive, toInclusive);
+    }
+
+    @Override
+    public synchronized TrafficAggregate aggregateScopeForSource(
+            TrafficMeasurementScope scope, String sourceId, Instant fromInclusive, Instant toInclusive) {
+        Objects.requireNonNull(scope, "scope");
+        if (sourceId == null || sourceId.isBlank()) throw new IllegalArgumentException("sourceId must not be blank");
+        return aggregateRawForSource(scope, sourceId, fromInclusive, toInclusive);
     }
 
     @Override
     public synchronized TrafficAggregate aggregateDevice(
             UUID deviceId, Instant fromInclusive, Instant toInclusive) {
         Objects.requireNonNull(deviceId, "deviceId");
-        return aggregateRollups(TrafficMeasurementScope.DEVICE, deviceId, fromInclusive, toInclusive);
+        return aggregateRollups(TrafficMeasurementScope.DEVICE, deviceId, null, fromInclusive, toInclusive);
     }
 
     @Override
     public synchronized TrafficAggregate aggregateUnattributed(Instant fromInclusive, Instant toInclusive) {
-        return aggregateRollups(TrafficMeasurementScope.UNATTRIBUTED, null, fromInclusive, toInclusive);
+        return aggregateRollups(TrafficMeasurementScope.UNATTRIBUTED, null, null, fromInclusive, toInclusive);
+    }
+
+    @Override
+    public synchronized TrafficAggregate aggregateUnattributedForSource(
+            String sourceId, Instant fromInclusive, Instant toInclusive) {
+        if (sourceId == null || sourceId.isBlank()) throw new IllegalArgumentException("sourceId must not be blank");
+        return aggregateRawForSource(TrafficMeasurementScope.UNATTRIBUTED, sourceId, fromInclusive, toInclusive);
     }
 
     private TrafficAggregate aggregateRollups(
-            TrafficMeasurementScope scope, UUID deviceId, Instant fromInclusive, Instant toInclusive) {
+            TrafficMeasurementScope scope, UUID deviceId, String sourceId,
+            Instant fromInclusive, Instant toInclusive) {
         Objects.requireNonNull(fromInclusive, "fromInclusive");
         Objects.requireNonNull(toInclusive, "toInclusive");
         long fromEpoch = fromInclusive.getEpochSecond();
@@ -753,7 +852,7 @@ public final class SqliteTrafficRepository
             Long download;
             int count;
             try (PreparedStatement statement = connection.prepareStatement(sumSql)) {
-                int index = bindRollupFilter(statement, scope, deviceId, fromEpoch, toEpoch);
+                int index = bindRollupFilter(statement, scope, fromEpoch, toEpoch);
                 if (filterDevice) statement.setString(index, deviceId.toString());
                 try (ResultSet results = statement.executeQuery()) {
                     if (!results.next()) return TrafficAggregate.empty();
@@ -765,7 +864,7 @@ public final class SqliteTrafficRepository
             if (count == 0) return TrafficAggregate.empty();
             Instant last = null;
             try (PreparedStatement statement = connection.prepareStatement(latestSql)) {
-                int index = bindRollupFilter(statement, scope, deviceId, fromEpoch, toEpoch);
+                int index = bindRollupFilter(statement, scope, fromEpoch, toEpoch);
                 if (filterDevice) statement.setString(index, deviceId.toString());
                 try (ResultSet results = statement.executeQuery()) {
                     if (results.next()) last = Instant.parse(results.getString(1));
@@ -777,8 +876,67 @@ public final class SqliteTrafficRepository
         }
     }
 
+    private TrafficAggregate aggregateRawForSource(TrafficMeasurementScope scope, String sourceId,
+                                                   Instant fromInclusive, Instant toInclusive) {
+        Objects.requireNonNull(fromInclusive, "fromInclusive");
+        Objects.requireNonNull(toInclusive, "toInclusive");
+        String table = scope == TrafficMeasurementScope.UNATTRIBUTED
+                ? "traffic_unattributed_measurements" : "traffic_interval_measurements";
+        String scopeClause = scope == TrafficMeasurementScope.UNATTRIBUTED ? "" : " AND scope = ?";
+        String where = "source_id = ?" + scopeClause
+                + " AND (interval_end_epoch_second > ? OR (interval_end_epoch_second = ? AND interval_end_nano >= ?))"
+                + " AND (interval_end_epoch_second < ? OR (interval_end_epoch_second = ? AND interval_end_nano <= ?))";
+        String sql = "SELECT SUM(upload_bytes) AS upload_total, SUM(download_bytes) AS download_total, "
+                + "COUNT(*) AS measurement_total FROM " + table + " WHERE " + where;
+        String latestSql = "SELECT interval_end FROM " + table + " WHERE " + where
+                + " ORDER BY interval_end_epoch_second DESC, interval_end_nano DESC LIMIT 1";
+        try (Connection connection = databaseInitializer.getConnection()) {
+            Long upload;
+            Long download;
+            int count;
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                int index = bindSourceIntervalWindow(statement, sourceId, scopeClause, scope,
+                        fromInclusive, toInclusive);
+                try (ResultSet results = statement.executeQuery()) {
+                    results.next();
+                    upload = nullableLong(results, "upload_total");
+                    download = nullableLong(results, "download_total");
+                    count = results.getInt("measurement_total");
+                }
+            }
+            if (count == 0) return TrafficAggregate.empty();
+            Instant latest;
+            try (PreparedStatement statement = connection.prepareStatement(latestSql)) {
+                bindSourceIntervalWindow(statement, sourceId, scopeClause, scope,
+                        fromInclusive, toInclusive);
+                try (ResultSet results = statement.executeQuery()) {
+                    results.next();
+                    latest = Instant.parse(results.getString(1));
+                }
+            }
+            return new TrafficAggregate(upload, download, count, latest);
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to aggregate source traffic", exception);
+        }
+    }
+
+    private static int bindSourceIntervalWindow(PreparedStatement statement, String sourceId,
+                                                String scopeClause, TrafficMeasurementScope scope,
+                                                Instant fromInclusive, Instant toInclusive) throws SQLException {
+        int index = 1;
+        statement.setString(index++, sourceId);
+        if (!scopeClause.isEmpty()) statement.setString(index++, scope.name());
+        statement.setLong(index++, fromInclusive.getEpochSecond());
+        statement.setLong(index++, fromInclusive.getEpochSecond());
+        statement.setInt(index++, fromInclusive.getNano());
+        statement.setLong(index++, toInclusive.getEpochSecond());
+        statement.setLong(index++, toInclusive.getEpochSecond());
+        statement.setInt(index++, toInclusive.getNano());
+        return index;
+    }
+
     private static int bindRollupFilter(PreparedStatement statement, TrafficMeasurementScope scope,
-                                        UUID deviceId, long fromEpoch, long toEpoch) throws SQLException {
+                                        long fromEpoch, long toEpoch) throws SQLException {
         statement.setString(1, scope.name());
         statement.setLong(2, fromEpoch);
         statement.setLong(3, toEpoch);
@@ -935,6 +1093,60 @@ public final class SqliteTrafficRepository
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to read latest traffic measurements", exception);
         }
+    }
+
+    @Override
+    public synchronized List<TrafficConfidenceBucket> findAttributionConfidenceBuckets(
+            Instant fromInclusive, Instant toInclusive) {
+        Objects.requireNonNull(fromInclusive, "fromInclusive");
+        Objects.requireNonNull(toInclusive, "toInclusive");
+        String sql = "SELECT category, unattributed, SUM(upload_bytes) AS upload_total, " +
+                "SUM(download_bytes) AS download_total, COUNT(*) AS measurement_total FROM (" +
+                "SELECT COALESCE(d.confidence, 'UNAVAILABLE') AS category, 0 AS unattributed, " +
+                "m.upload_bytes, m.download_bytes FROM traffic_interval_measurements m " +
+                "LEFT JOIN traffic_attribution_decisions d ON d.measurement_key = " +
+                "m.source_id || '|' || m.entity_id || '|ATTRIBUTION|' || " +
+                "m.interval_end_epoch_second || '.' || m.interval_end_nano " +
+                "WHERE m.scope = 'DEVICE' AND " +
+                "(m.interval_end_epoch_second > ? OR (m.interval_end_epoch_second = ? AND m.interval_end_nano >= ?)) " +
+                "AND (m.interval_end_epoch_second < ? OR (m.interval_end_epoch_second = ? AND m.interval_end_nano <= ?)) " +
+                "UNION ALL SELECT 'UNATTRIBUTED', 1, u.upload_bytes, u.download_bytes " +
+                "FROM traffic_unattributed_measurements u WHERE " +
+                "(u.interval_end_epoch_second > ? OR (u.interval_end_epoch_second = ? AND u.interval_end_nano >= ?)) " +
+                "AND (u.interval_end_epoch_second < ? OR (u.interval_end_epoch_second = ? AND u.interval_end_nano <= ?))" +
+                ") GROUP BY category, unattributed ORDER BY category";
+        try (Connection connection = databaseInitializer.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            int index = 1;
+            index = bindIntervalWindow(statement, index, fromInclusive, toInclusive);
+            bindIntervalWindow(statement, index, fromInclusive, toInclusive);
+            try (ResultSet results = statement.executeQuery()) {
+                List<TrafficConfidenceBucket> buckets = new ArrayList<>();
+                while (results.next()) {
+                    String category = results.getString("category");
+                    boolean unattributed = results.getInt("unattributed") != 0;
+                    TrafficAttributionConfidence confidence = "UNAVAILABLE".equals(category)
+                            ? null : TrafficAttributionConfidence.valueOf(category);
+                    buckets.add(new TrafficConfidenceBucket(category, confidence, unattributed,
+                            nullableLong(results, "upload_total"), nullableLong(results, "download_total"),
+                            results.getInt("measurement_total")));
+                }
+                return List.copyOf(buckets);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to read traffic attribution confidence distribution", exception);
+        }
+    }
+
+    private static int bindIntervalWindow(PreparedStatement statement, int index,
+                                          Instant fromInclusive, Instant toInclusive) throws SQLException {
+        statement.setLong(index++, fromInclusive.getEpochSecond());
+        statement.setLong(index++, fromInclusive.getEpochSecond());
+        statement.setInt(index++, fromInclusive.getNano());
+        statement.setLong(index++, toInclusive.getEpochSecond());
+        statement.setLong(index++, toInclusive.getEpochSecond());
+        statement.setInt(index++, toInclusive.getNano());
+        return index;
     }
 
     private static TrafficIntervalMeasurement readMeasurement(ResultSet results) throws SQLException {
