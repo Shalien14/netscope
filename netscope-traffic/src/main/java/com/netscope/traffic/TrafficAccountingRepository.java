@@ -6,7 +6,8 @@ import java.util.UUID;
 
 /** Transactional writes used by traffic accounting and binding management. */
 public interface TrafficAccountingRepository
-        extends TrafficSourceRepository, TrafficAddressBindingRepository, TrafficCheckpointRepository {
+        extends TrafficSourceRepository, TrafficAddressBindingRepository, TrafficCheckpointRepository,
+        TrafficAttributionDecisionRepository, TrafficSourceSelectionRepository {
 
     /** Atomically applies a checkpoint update plus measurements and rollups. Must be idempotent. */
     void applyAccounting(AccountingCommit commit);

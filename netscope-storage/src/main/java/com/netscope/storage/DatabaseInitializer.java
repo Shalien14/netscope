@@ -82,7 +82,7 @@ public final class DatabaseInitializer {
     );
 
     /** Versioned, additive traffic schema. Never alters pre-existing device/health/Sentinel tables. */
-    public static final int TRAFFIC_SCHEMA_VERSION = 2;
+    public static final int TRAFFIC_SCHEMA_VERSION = 3;
 
     private static final List<String> TRAFFIC_SCHEMA_V1 = List.of(
             "CREATE TABLE IF NOT EXISTS traffic_sources (" +
@@ -161,6 +161,24 @@ public final class DatabaseInitializer {
             "CREATE INDEX IF NOT EXISTS idx_traffic_domains_segment ON traffic_measurement_domains(network_id, segment_id)"
     );
 
+    private static final List<String> TRAFFIC_SCHEMA_V3 = List.of(
+            "CREATE TABLE IF NOT EXISTS traffic_attribution_decisions (" +
+                    "measurement_key TEXT PRIMARY KEY NOT NULL, source_id TEXT NOT NULL, " +
+                    "source_reported_device_id TEXT, resolved_device_id TEXT, confidence TEXT NOT NULL, " +
+                    "reason TEXT, evidence TEXT NOT NULL, evidence_at TEXT NOT NULL, " +
+                    "network_id TEXT NOT NULL, segment_id TEXT NOT NULL, decided_at TEXT NOT NULL" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_attribution_decisions_decided " +
+                    "ON traffic_attribution_decisions(decided_at DESC)",
+            "CREATE TABLE IF NOT EXISTS traffic_source_selection_history (" +
+                    "selection_id INTEGER PRIMARY KEY AUTOINCREMENT, domain_id TEXT NOT NULL, direction TEXT NOT NULL, " +
+                    "selected_source_id TEXT, selection_reason TEXT NOT NULL, valid_from TEXT NOT NULL, " +
+                    "valid_until TEXT NOT NULL, rejected_sources TEXT NOT NULL, decided_at TEXT NOT NULL" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_source_selection_domain " +
+                    "ON traffic_source_selection_history(domain_id, decided_at DESC)"
+    );
+
     private final Path databasePath;
 
     public DatabaseInitializer() {
@@ -204,6 +222,9 @@ public final class DatabaseInitializer {
                 }
             }
             if (version < 2) for (String sql : TRAFFIC_SCHEMA_V2) {
+                try (PreparedStatement statement = connection.prepareStatement(sql)) { statement.execute(); }
+            }
+            if (version < 3) for (String sql : TRAFFIC_SCHEMA_V3) {
                 try (PreparedStatement statement = connection.prepareStatement(sql)) { statement.execute(); }
             }
             try (PreparedStatement statement = connection.prepareStatement(

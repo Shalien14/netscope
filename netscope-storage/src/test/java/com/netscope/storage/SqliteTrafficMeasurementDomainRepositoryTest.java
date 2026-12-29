@@ -27,7 +27,7 @@ class SqliteTrafficMeasurementDomainRepositoryTest {
         new DatabaseInitializer(path).initialize();
         var restored = new SqliteTrafficMeasurementDomainRepository(new DatabaseInitializer(path)).findAll();
         assertEquals(List.of(domain), restored);
-        assertEquals(2, database.schemaVersion());
+        assertEquals(DatabaseInitializer.TRAFFIC_SCHEMA_VERSION, database.schemaVersion());
         try (var connection = database.getConnection(); var statement = connection.createStatement();
              var rows = statement.executeQuery("SELECT count(*) FROM devices WHERE id='existing'")) {
             assertTrue(rows.next()); assertEquals(1, rows.getInt(1));

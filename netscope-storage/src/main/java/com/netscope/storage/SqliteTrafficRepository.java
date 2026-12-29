@@ -3,6 +3,9 @@ package com.netscope.storage;
 import com.netscope.traffic.AccountingCommit;
 import com.netscope.traffic.AttributionMethod;
 import com.netscope.traffic.CounterWidth;
+import com.netscope.traffic.TrafficAttributionConfidence;
+import com.netscope.traffic.TrafficAttributionDecision;
+import com.netscope.traffic.TrafficAttributionDecisionRepository;
 import com.netscope.traffic.DeviceUsageSort;
 import com.netscope.traffic.MeasurementConfidence;
 import com.netscope.traffic.TrafficAccountingRepository;
@@ -21,6 +24,9 @@ import com.netscope.traffic.TrafficSourceCapabilities;
 import com.netscope.traffic.TrafficSourceHealth;
 import com.netscope.traffic.TrafficSourceScope;
 import com.netscope.traffic.TrafficSourceState;
+import com.netscope.traffic.TrafficSourceSelectionDecision;
+import com.netscope.traffic.TrafficSourceSelectionRejection;
+import com.netscope.traffic.TrafficSourceSelectionRepository;
 import com.netscope.traffic.TrafficSourceStatus;
 import com.netscope.traffic.TrafficSourceType;
 import com.netscope.traffic.TrafficUnattributedBreakdown;
@@ -56,7 +62,8 @@ import java.util.UUID;
  * Sentinel tables are read only (the device registry is queried for known device IDs).</p>
  */
 public final class SqliteTrafficRepository
-        implements TrafficRepository, TrafficAccountingRepository, TrafficQueryRepository {
+        implements TrafficRepository, TrafficAccountingRepository, TrafficQueryRepository,
+        TrafficAttributionDecisionRepository, TrafficSourceSelectionRepository {
 
     private final DatabaseInitializer databaseInitializer;
 
@@ -284,6 +291,140 @@ public final class SqliteTrafficRepository
                     validUntil == null ? null : Instant.parse(validUntil)));
         }
         return List.copyOf(bindings);
+    }
+
+    // ------------------------------------------------------------------ attribution and source selection audit history
+
+    @Override
+    public synchronized void saveAttributionDecision(TrafficAttributionDecision decision) {
+        Objects.requireNonNull(decision, "decision");
+        String sql = "INSERT INTO traffic_attribution_decisions(" +
+                "measurement_key, source_id, source_reported_device_id, resolved_device_id, confidence, reason, " +
+                "evidence, evidence_at, network_id, segment_id, decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) " +
+                "ON CONFLICT(measurement_key) DO UPDATE SET source_id=excluded.source_id, " +
+                "source_reported_device_id=excluded.source_reported_device_id, resolved_device_id=excluded.resolved_device_id, " +
+                "confidence=excluded.confidence, reason=excluded.reason, evidence=excluded.evidence, " +
+                "evidence_at=excluded.evidence_at, network_id=excluded.network_id, segment_id=excluded.segment_id, " +
+                "decided_at=excluded.decided_at";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, decision.measurementKey());
+            statement.setString(2, decision.sourceId());
+            statement.setString(3, decision.sourceReportedDeviceId());
+            statement.setString(4, decision.resolvedDeviceId() == null ? null : decision.resolvedDeviceId().toString());
+            statement.setString(5, decision.confidence().name());
+            statement.setString(6, decision.reason() == null ? null : decision.reason().name());
+            statement.setString(7, decision.evidence());
+            statement.setString(8, decision.evidenceAt().toString());
+            statement.setString(9, decision.networkId());
+            statement.setString(10, decision.segmentId());
+            statement.setString(11, decision.decidedAt().toString());
+            statement.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to save traffic attribution decision", exception);
+        }
+    }
+
+    @Override
+    public synchronized Optional<TrafficAttributionDecision> findAttributionDecision(String measurementKey) {
+        Objects.requireNonNull(measurementKey, "measurementKey");
+        String sql = "SELECT * FROM traffic_attribution_decisions WHERE measurement_key = ?";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, measurementKey);
+            try (ResultSet results = statement.executeQuery()) {
+                return results.next() ? Optional.of(readAttributionDecision(results)) : Optional.empty();
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to read traffic attribution decision", exception);
+        }
+    }
+
+    @Override
+    public synchronized List<TrafficAttributionDecision> findRecentAttributionDecisions(int limit) {
+        if (limit < 1 || limit > 1000) throw new IllegalArgumentException("limit must be between 1 and 1000");
+        String sql = "SELECT * FROM traffic_attribution_decisions ORDER BY decided_at DESC LIMIT ?";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setInt(1, limit);
+            try (ResultSet results = statement.executeQuery()) {
+                List<TrafficAttributionDecision> decisions = new ArrayList<>();
+                while (results.next()) decisions.add(readAttributionDecision(results));
+                return List.copyOf(decisions);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to read traffic attribution decisions", exception);
+        }
+    }
+
+    private static TrafficAttributionDecision readAttributionDecision(ResultSet results) throws SQLException {
+        String reason = results.getString("reason");
+        String resolved = results.getString("resolved_device_id");
+        return new TrafficAttributionDecision(results.getString("measurement_key"), results.getString("source_id"),
+                results.getString("source_reported_device_id"), resolved == null ? null : UUID.fromString(resolved),
+                TrafficAttributionConfidence.valueOf(results.getString("confidence")),
+                reason == null ? null : TrafficUnattributedReason.valueOf(reason), results.getString("evidence"),
+                Instant.parse(results.getString("evidence_at")), results.getString("network_id"),
+                results.getString("segment_id"), Instant.parse(results.getString("decided_at")));
+    }
+
+    @Override
+    public synchronized void saveSourceSelection(TrafficSourceSelectionDecision decision) {
+        Objects.requireNonNull(decision, "decision");
+        String sql = "INSERT INTO traffic_source_selection_history(" +
+                "domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, rejected_sources, decided_at) " +
+                "VALUES(?,?,?,?,?,?,?,?)";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, decision.domainId());
+            statement.setString(2, decision.direction().name());
+            statement.setString(3, decision.selectedSourceId());
+            statement.setString(4, decision.selectionReason());
+            statement.setString(5, decision.validFrom().toString());
+            statement.setString(6, decision.validUntil().toString());
+            statement.setString(7, encodeRejections(decision.rejectedSources()));
+            statement.setString(8, decision.decidedAt().toString());
+            statement.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to save traffic source selection", exception);
+        }
+    }
+
+    @Override
+    public synchronized List<TrafficSourceSelectionDecision> findSourceSelectionHistory(String domainId, int limit) {
+        Objects.requireNonNull(domainId, "domainId");
+        if (limit < 1 || limit > 1000) throw new IllegalArgumentException("limit must be between 1 and 1000");
+        String sql = "SELECT domain_id, direction, selected_source_id, selection_reason, valid_from, valid_until, " +
+                "rejected_sources, decided_at FROM traffic_source_selection_history WHERE domain_id = ? " +
+                "ORDER BY decided_at DESC, selection_id DESC LIMIT ?";
+        try (Connection connection = databaseInitializer.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, domainId);
+            statement.setInt(2, limit);
+            try (ResultSet results = statement.executeQuery()) {
+                List<TrafficSourceSelectionDecision> decisions = new ArrayList<>();
+                while (results.next()) decisions.add(new TrafficSourceSelectionDecision(
+                        results.getString("domain_id"), TrafficCounterDirection.valueOf(results.getString("direction")),
+                        results.getString("selected_source_id"), results.getString("selection_reason"),
+                        Instant.parse(results.getString("valid_from")), Instant.parse(results.getString("valid_until")),
+                        decodeRejections(results.getString("rejected_sources")), Instant.parse(results.getString("decided_at"))));
+                return List.copyOf(decisions);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to read traffic source selection history", exception);
+        }
+    }
+
+    private static String encodeRejections(List<TrafficSourceSelectionRejection> rejections) {
+        return rejections.stream().map(rejection -> rejection.sourceId() + "\t" + rejection.reason()
+                .replace("\\", "\\\\").replace("\t", " ").replace("\n", " ")).reduce((left, right) -> left + "\n" + right).orElse("");
+    }
+
+    private static List<TrafficSourceSelectionRejection> decodeRejections(String encoded) {
+        if (encoded == null || encoded.isBlank()) return List.of();
+        List<TrafficSourceSelectionRejection> result = new ArrayList<>();
+        for (String line : encoded.split("\\n")) {
+            int separator = line.indexOf('\t');
+            if (separator > 0 && separator < line.length() - 1) {
+                result.add(new TrafficSourceSelectionRejection(line.substring(0, separator), line.substring(separator + 1)));
+            }
+        }
+        return List.copyOf(result);
     }
 
     // ------------------------------------------------------------------ checkpoints

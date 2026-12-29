@@ -155,8 +155,6 @@ public final class NetScopeRuntimeFactory {
         CollectorConfiguration collectorConfiguration = CollectorConfiguration.fromSystemProperties();
         TrafficAccountingConfiguration trafficAccountingConfiguration =
                 collectorConfiguration.accountingConfiguration();
-        TrafficAccountingService trafficAccountingService = new TrafficAccountingService(
-                trafficRepository, trafficAccountingConfiguration);
         TrafficBindingService trafficBindingService = new TrafficBindingService(trafficRepository);
         TrafficQueryService trafficQueryService = new TrafficQueryService(
                 trafficRepository, trafficAccountingConfiguration, Clock.systemUTC());
@@ -164,6 +162,8 @@ public final class NetScopeRuntimeFactory {
                 new SqliteTrafficMeasurementDomainRepository(databaseInitializer);
         String configuredDomains = System.getProperty(TrafficDomainConfiguration.DOMAINS_PROPERTY);
         if (configuredDomains != null) domainRepository.replaceAll(TrafficDomainConfiguration.fromSystemProperties());
+        TrafficAccountingService trafficAccountingService = new TrafficAccountingService(
+                trafficRepository, trafficAccountingConfiguration, Clock.systemUTC(), domainRepository);
         TrafficCoverageService trafficCoverageService = new TrafficCoverageService(trafficRepository,
                 domainRepository, collectorConfiguration.staleAfter(),
                 TrafficDomainConfiguration.expectedSegments(), Clock.systemUTC());
