@@ -11,6 +11,7 @@ import type {
   SubnetResponse,
   SystemResponse,
   TrafficDeviceUsageDetail,
+  TrafficCoverageResponse,
   TrafficDeviceUsageListResponse,
   TrafficHistoryResolution,
   TrafficHistoryResponse,
@@ -74,6 +75,7 @@ export const queryKeys = {
   }) => ['traffic', 'history', params.resolution, params.from ?? '', params.to ?? '', params.deviceId ?? ''] as const,
   trafficUnattributed: (period: TrafficPeriod = 'day') => ['traffic', 'unattributed', period] as const,
   trafficSources: ['traffic', 'sources'] as const,
+  trafficCoverage: ['traffic', 'coverage'] as const,
 }
 
 export const TRAFFIC_MIN_LIMIT = 1
@@ -236,6 +238,14 @@ export const trafficSourcesQuery = () => queryOptions({
   queryKey: queryKeys.trafficSources,
   queryFn: ({ signal }) => apiGet<TrafficSourcesResponse>('traffic/sources', { signal }),
   staleTime: 15_000,
+  refetchInterval: 30_000,
+  retry: retryQuery,
+})
+
+export const trafficCoverageQuery = () => queryOptions({
+  queryKey: queryKeys.trafficCoverage,
+  queryFn: ({ signal }) => apiGet<TrafficCoverageResponse>('traffic/coverage', { signal }),
+  staleTime: 10_000,
   refetchInterval: 30_000,
   retry: retryQuery,
 })

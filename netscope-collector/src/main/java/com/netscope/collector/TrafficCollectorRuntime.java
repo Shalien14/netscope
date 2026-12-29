@@ -129,7 +129,7 @@ public final class TrafficCollectorRuntime implements AutoCloseable {
                     configuration.interfaceScope(), configuration.interfaceNames()));
         } else if (os.contains("mac") || os.contains("darwin")) {
             adapters.add(new MacOsNetstatInterfaceCounterSource(
-                    configuration.interfaceScope(), configuration.interfaceNames(),
+                    com.netscope.traffic.TrafficSourceScope.HOST_TRAFFIC, configuration.interfaceNames(),
                     executor, configuration.commandTimeout()));
         }
         if (!configuration.nftablesBindings().isEmpty()) {

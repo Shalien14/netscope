@@ -75,4 +75,21 @@ class TrafficCollectorAdapterTest {
         var batch = adapter.collect(AT);
         assertEquals("UNSUPPORTED", batch.health().status().name());
     }
+
+    @Test
+    void macRuntimeAdapterRemainsHostScopedEvenWhenGenericInterfaceScopeIsNetworkTotal() {
+        var configuration = new CollectorConfiguration(true, Duration.ofSeconds(10), Duration.ofDays(7),
+                Duration.ofSeconds(30), TrafficSourceScope.NETWORK_TOTAL, Set.of(), List.of(), "nft", Duration.ofSeconds(5));
+        var adapters = TrafficCollectorRuntime.platformAdapters(configuration,
+                (command, timeout) -> new CommandResult(0, "", ""), "Mac OS X");
+        assertEquals(TrafficSourceScope.HOST_TRAFFIC, adapters.getFirst().source().scope());
+        assertTrue(!adapters.getFirst().source().capabilities().perDevice());
+    }
+
+    @Test
+    void nftablesDoesNotClaimPerDeviceCapabilityWithoutExplicitBindings() {
+        var adapter = new LinuxNftablesCounterSource(List.of(), "nft", Duration.ofSeconds(5),
+                (command, timeout) -> new CommandResult(0, "{\"nftables\":[]}", ""), true);
+        assertTrue(!adapter.source().capabilities().perDevice());
+    }
 }

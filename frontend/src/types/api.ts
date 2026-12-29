@@ -319,3 +319,37 @@ export interface TrafficSourcesResponse {
   count: number
   sources: TrafficSource[]
 }
+
+export type NetworkAccountingCapabilityStatus = 'SUPPORTED' | 'PARTIAL' | 'UNSUPPORTED' | 'UNCONFIGURED' | 'UNAVAILABLE'
+export type TrafficCoverageStatus = 'COMPLETE' | 'PARTIAL' | 'UNSUPPORTED' | 'UNCONFIGURED' | 'TEMPORARILY_UNAVAILABLE'
+export interface TrafficMeasurementDomain {
+  domainId: string
+  networkId: string
+  segmentId: string
+  sourceId: string
+  observationPoint: string
+  addressScopes: string[]
+  direction: string
+  measurementScope: TrafficSourceScope
+  downstreamBehindNat: boolean
+  identityCorrelatable: boolean
+}
+export interface TrafficCoverageGap {
+  reason: string
+  segmentId?: string
+  sourceId?: string
+  detail: string
+}
+export interface TrafficDomainOverlap {
+  firstDomainId: string
+  secondDomainId: string
+  reason: string
+}
+export interface TrafficCoverageResponse {
+  assessedAt: string
+  capabilityStatus: NetworkAccountingCapabilityStatus
+  coverageStatus: TrafficCoverageStatus
+  domains: TrafficMeasurementDomain[]
+  gaps: TrafficCoverageGap[]
+  overlaps: TrafficDomainOverlap[]
+}

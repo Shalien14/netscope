@@ -2,6 +2,7 @@ package com.netscope.api;
 
 import com.netscope.api.dto.ApiErrorResponse;
 import com.netscope.api.dto.TrafficDeviceUsageDetailResponse;
+import com.netscope.api.dto.TrafficCoverageResponse;
 import com.netscope.api.dto.TrafficDeviceUsageListResponse;
 import com.netscope.api.dto.TrafficHistoryResponse;
 import com.netscope.api.dto.TrafficRatesResponse;
@@ -142,6 +143,12 @@ public class TrafficController {
     @Operation(summary = "List known traffic sources with capabilities and latest health")
     public TrafficSourcesResponse sources() {
         return TrafficResponseMapper.sources(Instant.now(), service().sources());
+    }
+
+    @GetMapping("/coverage")
+    @Operation(summary = "Assess per-device measurement capability and configured network coverage")
+    public TrafficCoverageResponse coverage() {
+        return TrafficResponseMapper.coverage(runtime.trafficCoverageAssessment());
     }
 
     private TrafficQueryService service() {

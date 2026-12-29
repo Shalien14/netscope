@@ -1,6 +1,10 @@
 package com.netscope.api;
 
 import com.netscope.api.dto.TrafficDeviceUsageDetailResponse;
+import com.netscope.api.dto.TrafficCoverageResponse;
+import com.netscope.api.dto.TrafficCoverageGapResponse;
+import com.netscope.api.dto.TrafficDomainOverlapResponse;
+import com.netscope.api.dto.TrafficMeasurementDomainResponse;
 import com.netscope.api.dto.TrafficDeviceUsageListResponse;
 import com.netscope.api.dto.TrafficDeviceUsageResponse;
 import com.netscope.api.dto.TrafficHistoryBucketResponse;
@@ -20,6 +24,7 @@ import com.netscope.api.dto.TrafficUsageTotalsResponse;
 import com.netscope.traffic.DeviceUsageSort;
 import com.netscope.traffic.TrafficDeviceUsage;
 import com.netscope.traffic.TrafficDeviceUsageDetail;
+import com.netscope.traffic.TrafficCoverageAssessment;
 import com.netscope.traffic.TrafficHistory;
 import com.netscope.traffic.TrafficPeriod;
 import com.netscope.traffic.TrafficRate;
@@ -136,5 +141,18 @@ final class TrafficResponseMapper {
     static TrafficSourcesResponse sources(Instant now, List<TrafficSourceState> states) {
         return new TrafficSourcesResponse(now, states.size(),
                 states.stream().map(TrafficResponseMapper::source).toList());
+    }
+
+    static TrafficCoverageResponse coverage(TrafficCoverageAssessment assessment) {
+        return new TrafficCoverageResponse(assessment.assessedAt(), assessment.capabilityStatus(),
+                assessment.coverageStatus(), assessment.domains().stream().map(domain ->
+                new TrafficMeasurementDomainResponse(domain.domainId(), domain.networkId(), domain.segmentId(),
+                        domain.sourceId(), domain.observationPoint(), domain.addressScopes(),
+                        domain.direction(), domain.measurementScope(), domain.downstreamBehindNat(),
+                        domain.identityCorrelatable())).toList(),
+                assessment.gaps().stream().map(gap -> new TrafficCoverageGapResponse(gap.reason(),
+                        gap.segmentId(), gap.sourceId(), gap.detail())).toList(),
+                assessment.overlaps().stream().map(overlap -> new TrafficDomainOverlapResponse(
+                        overlap.firstDomainId(), overlap.secondDomainId(), overlap.reason())).toList());
     }
 }

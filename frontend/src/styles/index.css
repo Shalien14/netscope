@@ -575,6 +575,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .traffic-capabilities div { min-width: 0; }
 .traffic-capabilities dt { color: #7f91a8; font-size: 8px; text-transform: uppercase; }
 .traffic-capabilities dd { margin: 3px 0 0; color: #d0dce8; font-size: 9px; overflow-wrap: anywhere; }
+.traffic-coverage-summary { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+.traffic-coverage-summary > div { display: flex; gap: 8px; align-items: center; color: #91a2b7; font-size: 10px; }
+.traffic-domain-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.traffic-domain-card { min-width: 0; padding: 12px; border: 1px solid #202e41; border-radius: 8px; background: #0f1a29; }
+.traffic-domain-card h3, .traffic-coverage-gaps h3 { margin: 0; color: #d9e5f1; font-size: 11px; }
+.traffic-domain-card p { margin: 7px 0 0; color: #91a2b7; font-size: 9px; overflow-wrap: anywhere; }
+.traffic-coverage-gaps { margin-top: 12px; }
+.traffic-coverage-gaps ul { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; }
+.traffic-coverage-gaps li { display: grid; gap: 3px; padding: 8px 10px; border-left: 2px solid #c58a44; background: #121e2d; color: #a9b7c8; font-size: 9px; }
+.traffic-coverage-gaps li strong { color: #e3b77e; text-transform: capitalize; }
 .traffic-footnote { display: flex; align-items: center; gap: 4px; }
 @media (max-width: 980px) {
   .traffic-period-grid, .traffic-rate-grid { grid-template-columns: 1fr; }
@@ -585,6 +595,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .traffic-controls { flex-wrap: wrap; }
   .traffic-controls select { flex: 1; }
   .traffic-capabilities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .traffic-domain-grid { grid-template-columns: 1fr; }
   .traffic-unattributed-totals { grid-template-columns: 1fr; }
   .traffic-chart { height: 190px; }
 }

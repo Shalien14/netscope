@@ -2,6 +2,14 @@
 
 NetScope is a Java 21 Maven multi-module network intelligence application. It discovers local interfaces and devices, stores device observations in SQLite, and monitors known devices continuously.
 
+## Traffic measurement coverage
+
+Traffic sources report their own scope and health. Host interface counters describe the collector host; they do not establish per-device or whole-network usage. The read-only `GET /api/v1/traffic/coverage` endpoint reports capability, configured measurement domains, gaps, and possible overlap. Overlapping domains are reported and are not automatically combined.
+
+Domains can be configured with the `netscope.traffic.domains` system property. Entries are separated by semicolons and use `domainId|networkId|segmentId|sourceId|observationPoint|direction|scope|cidr,cidr[|downstreamBehindNat|identityCorrelatable]`. Direction is `UPLOAD`, `DOWNLOAD`, or `BOTH`; scope is `DEVICE_ACCOUNTING`, `HOST_TRAFFIC`, or `NETWORK_TOTAL`. Use numeric IPv4/IPv6 CIDRs. The optional NAT and identity flags default to `false` and `true`. Expected segments can be listed in `netscope.traffic.expected-segments` as comma-separated identifiers.
+
+For example, `-Dnetscope.traffic.domains=lan|home|private|linux-nftables|gateway-forward|BOTH|DEVICE_ACCOUNTING|192.168.1.0/24` declares a measurement domain; it does not install firewall rules or create counters. A domain is complete only when its source reports healthy per-device counters with reliable identity coverage and both traffic directions. Operators must verify observation point, router/NAT topology, source bindings, and packet coverage before declaring a segment measured.
+
 ## Build and run
 
 Build all modules and tests from the repository root:

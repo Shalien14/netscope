@@ -433,6 +433,9 @@ class EventStreamEmbeddedServerTest {
         @Override public TrafficQueryService trafficQueryService() {
             throw new UnsupportedOperationException("Not used in this test");
         }
+        @Override public com.netscope.traffic.TrafficCoverageAssessment trafficCoverageAssessment() {
+            throw new UnsupportedOperationException("Not used in this test");
+        }
         @Override public TrafficBindingService trafficBindingService() {
             throw new UnsupportedOperationException("Not used in this test");
         }

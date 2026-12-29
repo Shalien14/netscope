@@ -82,7 +82,7 @@ public final class DatabaseInitializer {
     );
 
     /** Versioned, additive traffic schema. Never alters pre-existing device/health/Sentinel tables. */
-    public static final int TRAFFIC_SCHEMA_VERSION = 1;
+    public static final int TRAFFIC_SCHEMA_VERSION = 2;
 
     private static final List<String> TRAFFIC_SCHEMA_V1 = List.of(
             "CREATE TABLE IF NOT EXISTS traffic_sources (" +
@@ -151,6 +151,16 @@ public final class DatabaseInitializer {
                     "scope, bucket_start_epoch_second)"
     );
 
+    private static final List<String> TRAFFIC_SCHEMA_V2 = List.of(
+            "CREATE TABLE IF NOT EXISTS traffic_measurement_domains (" +
+                    "domain_id TEXT PRIMARY KEY NOT NULL, network_id TEXT NOT NULL, segment_id TEXT NOT NULL, " +
+                    "source_id TEXT NOT NULL, observation_point TEXT NOT NULL, address_scopes TEXT NOT NULL, " +
+                    "direction TEXT NOT NULL, measurement_scope TEXT NOT NULL, " +
+                    "downstream_behind_nat INTEGER NOT NULL DEFAULT 0, identity_correlatable INTEGER NOT NULL DEFAULT 1" +
+                    ")",
+            "CREATE INDEX IF NOT EXISTS idx_traffic_domains_segment ON traffic_measurement_domains(network_id, segment_id)"
+    );
+
     private final Path databasePath;
 
     public DatabaseInitializer() {
@@ -188,10 +198,13 @@ public final class DatabaseInitializer {
         boolean previousAutoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
         try {
-            for (String sql : TRAFFIC_SCHEMA_V1) {
+            if (version < 1) for (String sql : TRAFFIC_SCHEMA_V1) {
                 try (PreparedStatement statement = connection.prepareStatement(sql)) {
                     statement.execute();
                 }
+            }
+            if (version < 2) for (String sql : TRAFFIC_SCHEMA_V2) {
+                try (PreparedStatement statement = connection.prepareStatement(sql)) { statement.execute(); }
             }
             try (PreparedStatement statement = connection.prepareStatement(
                     "PRAGMA user_version = " + TRAFFIC_SCHEMA_VERSION)) {

@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/ui/QueryS
 import {
   devicesQuery,
   trafficDevicesQuery,
+  trafficCoverageQuery,
   trafficHistoryQuery,
   trafficRatesQuery,
   trafficSourcesQuery,
@@ -17,6 +18,7 @@ import type { ReactNode } from 'react'
 import type {
   TrafficScopeRate,
   TrafficSource,
+  TrafficCoverageResponse,
   TrafficUnattributedResponse,
   TrafficUsageSummary,
   TrafficUsageTotals,
@@ -48,6 +50,7 @@ export function TrafficPage() {
   const history = useQuery(trafficHistoryQuery({ resolution: 'hour' }))
   const unattributed = useQuery(trafficUnattributedQuery('day'))
   const sources = useQuery(trafficSourcesQuery())
+  const coverage = useQuery(trafficCoverageQuery())
   const devices = new Map((inventory.data ?? []).map((device) => [device.id, device]))
 
   return <div className="page-stack traffic-page">
@@ -62,6 +65,22 @@ export function TrafficPage() {
     </div>
     <Panel title="Traffic history" eyebrow="UTC HOURLY ROLLUPS · LAST 24 HOURS"><Query query={history} loading="Loading traffic history" error="Traffic history unavailable">{(data) => data.buckets.length ? <><p className="traffic-muted">Gaps are absent buckets, not zero-filled values.</p><TrafficHistoryChart buckets={data.buckets} /><div className="table-scroll"><table className="inventory-table traffic-table" aria-label="Traffic history data"><thead><tr><th>Bucket (UTC)</th><th>Upload</th><th>Download</th><th>Intervals</th></tr></thead><tbody>{data.buckets.map((bucket) => <tr className="inventory-row" key={bucket.bucketStart}><td data-label="Bucket (UTC)">{formatTime(bucket.bucketStart)}</td><td data-label="Upload">{formatBytes(bucket.uploadBytes)}</td><td data-label="Download">{formatBytes(bucket.downloadBytes)}</td><td data-label="Intervals">{bucket.measurementCount}</td></tr>)}</tbody></table></div></> : <EmptyState title="No measured traffic history" detail={data.detail ?? 'No measured buckets exist for this range.'} />}</Query></Panel>
     <Panel title="Traffic sources" eyebrow="CAPABILITIES AND HEALTH"><Query query={sources} loading="Loading traffic sources" error="Traffic sources unavailable">{(data) => data.sources.length ? <div className="traffic-source-grid">{data.sources.map((source) => <SourceCard key={source.sourceId} source={source} />)}</div> : <EmptyState title="No traffic sources registered" detail="The collector has not reported a source yet. Host interface counters are supported on Linux and macOS; nftables per-device accounting requires explicit Linux configuration and privileges." />}</Query></Panel>
+    <Panel title="Network measurement coverage" eyebrow="PER-DEVICE CAPABILITY AND DOMAIN COVERAGE">
+      <Query query={coverage} loading="Assessing network coverage" error="Network coverage unavailable">
+        {(data) => <CoverageAssessment data={data} />}
+      </Query>
+    </Panel>
+  </div>
+}
+
+function CoverageAssessment({ data }: { data: TrafficCoverageResponse }) {
+  const tone = data.coverageStatus === 'COMPLETE' ? 'measured'
+    : data.coverageStatus === 'PARTIAL' || data.coverageStatus === 'TEMPORARILY_UNAVAILABLE' ? 'stale' : 'unsupported'
+  return <div className="traffic-coverage" aria-live="polite">
+    <div className="traffic-coverage-summary"><div><span>Capability</span><Kind kind={data.capabilityStatus} /></div><div><span>Coverage</span><span className={`traffic-badge traffic-badge-${tone}`}>{data.coverageStatus.replaceAll('_', ' ')}</span></div></div>
+    {data.domains.length ? <div className="traffic-domain-grid">{data.domains.map((domain) => <article className="traffic-domain-card" key={domain.domainId}><h3>{domain.networkId} · {domain.segmentId}</h3><p>Source: {domain.sourceId}</p><p>Observation point: {domain.observationPoint}</p><p>Scope: {domain.measurementScope.replaceAll('_', ' ')} · {domain.direction}</p><p>Addresses: {domain.addressScopes.length ? domain.addressScopes.join(', ') : 'Not restricted by address'}</p>{domain.downstreamBehindNat && <p>Downstream behind NAT</p>}{!domain.identityCorrelatable && <p>Device identity correlation unavailable</p>}</article>)}</div> : <p className="traffic-muted">No measurement domains are configured. Interface counters alone do not establish per-device coverage.</p>}
+    {data.gaps.length > 0 && <div className="traffic-coverage-gaps"><h3>Coverage gaps</h3><ul>{data.gaps.map((gap, index) => <li key={`${gap.reason}-${gap.segmentId ?? ''}-${gap.sourceId ?? ''}-${index}`}><strong>{gap.reason.replaceAll('_', ' ')}</strong><span>{gap.detail}</span></li>)}</ul></div>}
+    {data.overlaps.length > 0 && <div className="traffic-coverage-gaps"><h3>Potentially overlapping sources</h3><ul>{data.overlaps.map((overlap) => <li key={`${overlap.firstDomainId}-${overlap.secondDomainId}`}><strong>{overlap.firstDomainId} · {overlap.secondDomainId}</strong><span>{overlap.reason}. Both sources remain visible; totals are not automatically combined.</span></li>)}</ul></div>}
   </div>
 }
 

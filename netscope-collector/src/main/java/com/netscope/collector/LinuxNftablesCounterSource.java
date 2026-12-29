@@ -65,7 +65,7 @@ public final class LinuxNftablesCounterSource implements TrafficSourceAdapter {
                 "Reads only operator-configured named nftables counters via `nft -j list counters`. "
                         + "NetScope does not install or modify firewall rules; per-device attribution uses "
                         + "the configured counter bindings and time-bounded address bindings.",
-                new TrafficSourceCapabilities(true, true, true, true, true));
+                new TrafficSourceCapabilities(!this.bindings.isEmpty(), true, true, true, true));
     }
 
     @Override

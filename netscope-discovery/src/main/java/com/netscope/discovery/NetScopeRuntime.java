@@ -15,6 +15,7 @@ import com.netscope.monitoring.StoredDiagnosticReport;
 import com.netscope.traffic.TrafficAccountingConfiguration;
 import com.netscope.traffic.TrafficBindingService;
 import com.netscope.traffic.TrafficQueryService;
+import com.netscope.traffic.TrafficCoverageAssessment;
 
 import java.time.Instant;
 import java.util.List;
@@ -57,6 +58,9 @@ public interface NetScopeRuntime extends AutoCloseable {
 
     /** Read-only traffic query facade backed by the traffic repository. */
     TrafficQueryService trafficQueryService();
+
+    /** Current read-only capability and measurement-coverage assessment. */
+    TrafficCoverageAssessment trafficCoverageAssessment();
 
     /** Time-bounded address binding management used by the runtime composition root. */
     TrafficBindingService trafficBindingService();

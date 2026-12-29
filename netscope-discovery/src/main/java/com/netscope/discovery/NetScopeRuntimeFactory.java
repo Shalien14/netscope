@@ -15,6 +15,7 @@ import com.netscope.collector.CollectorConfiguration;
 import com.netscope.collector.LocalInProcessBatchSink;
 import com.netscope.collector.NftablesCounterBinding;
 import com.netscope.collector.TrafficCollectorRuntime;
+import com.netscope.collector.TrafficDomainConfiguration;
 import com.netscope.collector.TrafficSourceAdapter;
 import com.netscope.monitoring.DiagnosticHistoryRepository;
 import com.netscope.monitoring.MonitoringConfiguration;
@@ -35,11 +36,13 @@ import com.netscope.storage.SqliteDeviceRegistry;
 import com.netscope.storage.SqliteDiagnosticHistoryRepository;
 import com.netscope.storage.SqliteNetworkHealthHistoryRepository;
 import com.netscope.storage.SqliteTrafficRepository;
+import com.netscope.storage.SqliteTrafficMeasurementDomainRepository;
 import com.netscope.traffic.TrafficAccountingConfiguration;
 import com.netscope.traffic.TrafficAccountingService;
 import com.netscope.traffic.TrafficBindingService;
 import com.netscope.traffic.TrafficDeviceIdentity;
 import com.netscope.traffic.TrafficQueryService;
+import com.netscope.traffic.TrafficCoverageService;
 
 import java.io.IOException;
 import java.sql.SQLException;
@@ -157,6 +160,13 @@ public final class NetScopeRuntimeFactory {
         TrafficBindingService trafficBindingService = new TrafficBindingService(trafficRepository);
         TrafficQueryService trafficQueryService = new TrafficQueryService(
                 trafficRepository, trafficAccountingConfiguration, Clock.systemUTC());
+        SqliteTrafficMeasurementDomainRepository domainRepository =
+                new SqliteTrafficMeasurementDomainRepository(databaseInitializer);
+        String configuredDomains = System.getProperty(TrafficDomainConfiguration.DOMAINS_PROPERTY);
+        if (configuredDomains != null) domainRepository.replaceAll(TrafficDomainConfiguration.fromSystemProperties());
+        TrafficCoverageService trafficCoverageService = new TrafficCoverageService(trafficRepository,
+                domainRepository, collectorConfiguration.staleAfter(),
+                TrafficDomainConfiguration.expectedSegments(), Clock.systemUTC());
         TrafficCollectorRuntime trafficCollector = null;
         if (collectorConfiguration.enabled()) {
             try {
@@ -215,7 +225,8 @@ public final class NetScopeRuntimeFactory {
                 persistedHealthId == null ? OptionalLong.empty() : OptionalLong.of(persistedHealthId),
                 healthHistory, diagnosticHistory, previousDiagnostic,
                 sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds(),
-                trafficQueryService, trafficBindingService, trafficAccountingConfiguration, trafficCollector);
+                trafficQueryService, trafficCoverageService, trafficBindingService,
+                trafficAccountingConfiguration, trafficCollector);
     }
 
     private record RuntimeImpl(
@@ -236,6 +247,7 @@ public final class NetScopeRuntimeFactory {
             boolean sentinelEnabled,
             long monitoringIntervalSeconds,
             TrafficQueryService trafficQueryService,
+            TrafficCoverageService trafficCoverageService,
             TrafficBindingService trafficBindingService,
             TrafficAccountingConfiguration trafficAccountingConfiguration,
             TrafficCollectorRuntime trafficCollector
@@ -252,6 +264,9 @@ public final class NetScopeRuntimeFactory {
         }
         @Override public InProcessNetScopeEventHub eventHub() { return eventHub; }
         @Override public TrafficQueryService trafficQueryService() { return trafficQueryService; }
+        @Override public com.netscope.traffic.TrafficCoverageAssessment trafficCoverageAssessment() {
+            return trafficCoverageService.assess();
+        }
         @Override public TrafficBindingService trafficBindingService() { return trafficBindingService; }
         @Override public TrafficAccountingConfiguration trafficAccountingConfiguration() {
             return trafficAccountingConfiguration;

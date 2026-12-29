@@ -138,6 +138,17 @@ function renderTraffic() {
       lastSeenAt: now,
     }],
   })
+  client.setQueryData(queryKeys.trafficCoverage, {
+    assessedAt: now,
+    capabilityStatus: 'PARTIAL',
+    coverageStatus: 'PARTIAL',
+    domains: [{ domainId: 'lan', networkId: 'home', segmentId: 'lan', sourceId: 'macos-netstat',
+      observationPoint: 'en0', addressScopes: ['192.168.1.0/24'], direction: 'BOTH',
+      measurementScope: 'HOST_TRAFFIC', downstreamBehindNat: false, identityCorrelatable: true }],
+    gaps: [{ reason: 'INTERFACE_COUNTERS_ONLY', segmentId: 'lan', sourceId: 'macos-netstat',
+      detail: 'Source reports interface or aggregate counters only' }],
+    overlaps: [{ firstDomainId: 'a', secondDomainId: 'b', reason: 'overlapping address scopes and direction' }],
+  })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -158,5 +169,8 @@ describe('TrafficPage', () => {
     expect(screen.getAllByText('Host interface counters cannot identify devices.').length).toBeGreaterThan(0)
     expect(screen.getByRole('heading', { name: 'Traffic sources' })).toBeInTheDocument()
     expect(screen.getByText('macOS interface counters')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Network measurement coverage' })).toBeInTheDocument()
+    expect(screen.getByText('INTERFACE COUNTERS ONLY')).toBeInTheDocument()
+    expect(screen.getByText(/Potentially overlapping sources/)).toBeInTheDocument()
   })
 })
