@@ -33,7 +33,7 @@ test.describe('primary navigation', () => {
       { label: 'Traffic', path: '/traffic', heading: 'Traffic intelligence', readyText: 'Traffic summaries' },
       { label: 'Sentinel', path: '/sentinel', heading: 'Sentinel', readyText: 'Latest report' },
       { label: 'History', path: '/history', heading: 'History', readyText: 'History timeline' },
-      { label: 'Settings', path: '/settings', heading: 'Settings', readyText: 'Dashboard connection settings' },
+      { label: 'Settings', path: '/settings', heading: 'Settings', readyText: 'Manage the NetScope runtime' },
       { label: 'Overview', path: '/', heading: 'Network overview', readyText: 'Network path' },
     ]
 

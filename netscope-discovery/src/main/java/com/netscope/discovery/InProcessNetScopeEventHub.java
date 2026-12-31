@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -30,6 +31,7 @@ public final class InProcessNetScopeEventHub implements NetScopeEventPublisher, 
     private final ReentrantLock lock = new ReentrantLock();
     private final ArrayDeque<SequencedNetScopeEvent> history;
     private final Set<Subscriber> subscribers = new HashSet<>();
+    private final Set<CloseListener> closeListeners = new HashSet<>();
     private final int historyCapacity;
     private final int subscriberPendingLimit;
     private long lastSequence;
@@ -159,6 +161,22 @@ public final class InProcessNetScopeEventHub implements NetScopeEventPublisher, 
         }
     }
 
+    /** Registers a callback that runs when this hub closes. The registration is removable. */
+    public AutoCloseable onClose(Runnable callback) {
+        Objects.requireNonNull(callback, "callback");
+        CloseListener registration = new CloseListener(callback);
+        boolean invokeNow;
+        lock.lock();
+        try {
+            invokeNow = closed;
+            if (!invokeNow) closeListeners.add(registration);
+        } finally {
+            lock.unlock();
+        }
+        if (invokeNow) callback.run();
+        return registration;
+    }
+
     /**
      * Stops all subscribers and rejects future publication. In-flight listener callbacks are
      * interrupted but not awaited, so shutdown cannot be held up by a slow subscriber.
@@ -166,12 +184,15 @@ public final class InProcessNetScopeEventHub implements NetScopeEventPublisher, 
     @Override
     public void close() {
         List<Thread> workers = new ArrayList<>();
+        List<CloseListener> listeners;
         lock.lock();
         try {
             if (closed) {
                 return;
             }
             closed = true;
+            listeners = new ArrayList<>(closeListeners);
+            closeListeners.clear();
             for (Subscriber subscriber : subscribers) {
                 Thread worker = deactivateLocked(subscriber);
                 if (worker != null) {
@@ -185,6 +206,29 @@ public final class InProcessNetScopeEventHub implements NetScopeEventPublisher, 
         }
         for (Thread worker : workers) {
             worker.interrupt();
+        }
+        for (CloseListener listener : listeners) {
+            listener.invoke();
+        }
+    }
+
+    private final class CloseListener implements AutoCloseable {
+        private final Runnable callback;
+        private final AtomicBoolean registered = new AtomicBoolean(true);
+
+        private CloseListener(Runnable callback) { this.callback = callback; }
+
+        private void invoke() {
+            if (registered.compareAndSet(true, false)) callback.run();
+        }
+
+        @Override
+        public void close() {
+            if (registered.compareAndSet(true, false)) {
+                lock.lock();
+                try { closeListeners.remove(this); }
+                finally { lock.unlock(); }
+            }
         }
     }
 

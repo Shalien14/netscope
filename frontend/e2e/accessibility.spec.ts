@@ -56,7 +56,7 @@ const targets: Array<{ path: string; ready: (page: Page) => Promise<void> }> = [
   {
     path: '/settings',
     ready: async (page) => {
-      await expect(page.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
+      await expect(page.getByRole('heading', { level: 2, name: 'System Management' })).toBeVisible()
     },
   },
   {

@@ -1,6 +1,10 @@
 package com.netscope.api;
 
 import com.netscope.api.dto.ApiErrorResponse;
+import com.netscope.discovery.NetScopeManagementBusyException;
+import com.netscope.discovery.NetScopeManagementException;
+import com.netscope.discovery.NetScopeRuntimeUnavailableException;
+import com.netscope.discovery.NetScopeManagementShutdownException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -33,6 +37,19 @@ public class ApiExceptionHandler {
             HttpRequestMethodNotSupportedException exception) {
         return response(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED",
                 "The HTTP method is not supported for this resource.");
+    }
+
+    @ExceptionHandler(NetScopeManagementBusyException.class)
+    public ResponseEntity<ApiErrorResponse> managementBusy(NetScopeManagementBusyException exception) {
+        return response(HttpStatus.CONFLICT, "MANAGEMENT_IN_PROGRESS",
+                "Another system-management operation is already in progress.");
+    }
+
+    @ExceptionHandler({NetScopeManagementException.class, NetScopeRuntimeUnavailableException.class,
+            NetScopeManagementShutdownException.class})
+    public ResponseEntity<ApiErrorResponse> managementUnavailable(RuntimeException exception) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, "RUNTIME_UNAVAILABLE",
+                "The NetScope runtime is temporarily unavailable.");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

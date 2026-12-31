@@ -86,8 +86,8 @@ const pageCases: PageCase[] = [
     path: '/settings',
     title: 'Settings',
     ready: async (page) => {
-      await expect(page.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
-      await expect(page.getByText(/Dashboard connection settings use environment configuration/i)).toBeVisible()
+      await expect(page.getByRole('heading', { level: 2, name: 'System Management' })).toBeVisible()
+      await expect(page.getByText(/Manage the NetScope runtime/i)).toBeVisible()
     },
   },
   {
@@ -240,7 +240,7 @@ test('debug helper reports offending elements when overflow exists', async ({ pa
   // A deliberately overflowing element proves the overflow detector works at every viewport.
   await installApiMock(page)
   await page.goto('/settings')
-  await expect(page.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'System Management' })).toBeVisible()
   await page.evaluate(() => {
     const wide = document.createElement('div')
     wide.style.width = '3000px'

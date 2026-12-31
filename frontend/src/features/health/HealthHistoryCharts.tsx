@@ -45,13 +45,14 @@ export default function HealthHistoryCharts({
         <figcaption className="chart-heading">
           <div>
             <h3>Latency history</h3>
-            <small>Average latency per persisted snapshot</small>
+            <small>Gateway latency and external TCP connect latency per persisted snapshot</small>
           </div>
           <span className="chart-unit" aria-hidden="true">ms</span>
         </figcaption>
         <p id="latency-chart-description" className="sr-only">
-          Line chart of average latency in milliseconds per persisted health snapshot, oldest to newest. External
-          connectivity is the solid blue line and gateway is the dashed green line; the legend names both. Snapshots
+          Line chart of average latency in milliseconds per persisted health snapshot, oldest to newest. External TCP
+          connect latency is the solid blue line and gateway is the dashed green line; the legend names both. External
+          TCP connect latency is the time to establish a TCP connection on port 443, not ICMP round-trip time. Snapshots
           without a latency measurement are not plotted and lines are not connected across gaps. The latency history
           data table below lists the same timestamps and values.
         </p>
@@ -72,7 +73,7 @@ export default function HealthHistoryCharts({
                 <Line
                   type="monotone"
                   dataKey="external"
-                  name="External (solid)"
+                  name="TCP connect (solid)"
                   stroke="#57a5ff"
                   strokeWidth={2}
                   dot={{ r: 2.5 }}
@@ -105,15 +106,16 @@ export default function HealthHistoryCharts({
         <figcaption className="chart-heading">
           <div>
             <h3>Packet-loss history</h3>
-            <small>Failed probe percentage per persisted snapshot</small>
+            <small>Separate reachability diagnostic per persisted snapshot</small>
           </div>
           <span className="chart-unit" aria-hidden="true">%</span>
         </figcaption>
         <p id="packet-loss-chart-description" className="sr-only">
-          Line chart of packet loss as a percentage of failed probes per persisted health snapshot, oldest to newest.
-          External connectivity loss is the solid red line and gateway loss is the dashed amber line; the legend names
-          both. Snapshots without a packet-loss measurement are not plotted and lines are not connected across gaps.
-          The packet-loss history data table below lists the same timestamps and values.
+          Line chart of packet loss as a percentage of failed reachability probes per persisted health snapshot, oldest
+          to newest. External packet loss is the separate reachability diagnostic shown as the solid red line and
+          gateway loss is the dashed amber line; the legend names both. Snapshots without a packet-loss measurement are
+          not plotted and lines are not connected across gaps. The packet-loss history data table below lists the same
+          timestamps and values.
         </p>
         {packetLossData.length > 0 ? (
           <div
@@ -132,7 +134,7 @@ export default function HealthHistoryCharts({
                 <Line
                   type="monotone"
                   dataKey="external"
-                  name="External loss (solid)"
+                  name="External diagnostic (solid)"
                   stroke="#f27679"
                   strokeWidth={2}
                   dot={{ r: 2.5 }}

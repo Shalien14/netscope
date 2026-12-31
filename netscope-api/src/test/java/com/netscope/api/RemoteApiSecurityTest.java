@@ -1,6 +1,7 @@
 package com.netscope.api;
 
 import com.netscope.discovery.NetScopeRuntime;
+import com.netscope.discovery.NetScopeRuntimeStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -10,8 +11,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
+
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -35,6 +39,9 @@ class RemoteApiSecurityTest {
 
     @Test
     void remoteApiRequiresCredentialsAndProtectsOpenApi() throws Exception {
+        when(runtime.managementStatus()).thenReturn(new NetScopeRuntimeStatus(
+                NetScopeRuntimeStatus.State.RUNNING, Instant.now(), Instant.now(), true,
+                "NetScope runtime is operational."));
         mvc.perform(get("/api/v1/system")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/system").with(httpBasic("test-api", "test-secret")))
                 .andExpect(status().isOk());

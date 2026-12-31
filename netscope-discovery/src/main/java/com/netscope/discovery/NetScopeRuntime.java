@@ -81,6 +81,21 @@ public interface NetScopeRuntime extends AutoCloseable {
     /** Embedded local traffic collector, or {@code null} when traffic collection is disabled. */
     TrafficCollectorRuntime trafficCollector();
 
+    /** Current lifecycle state used by the system-management API. */
+    default NetScopeRuntimeStatus managementStatus() {
+        return NetScopeRuntimeStatus.running(startedAt(), trafficCollector() != null);
+    }
+
+    /** Restarts the in-process NetScope runtime while preserving persistent data. */
+    default NetScopeRuntimeStatus restart() {
+        throw new UnsupportedOperationException("runtime restart is not configured");
+    }
+
+    /** Replaces the configured database with a freshly initialized database and restarts the runtime. */
+    default NetScopeRuntimeStatus resetAllData(String confirmation) {
+        throw new UnsupportedOperationException("runtime reset is not configured");
+    }
+
     @Override
     void close();
 }

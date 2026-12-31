@@ -10,6 +10,9 @@ import com.netscope.monitoring.PacketLossMeasurement;
 
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,19 +21,26 @@ import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/** Measures external reachability against a bounded set of configured numeric IP targets. */
+/**
+ * Primary external connectivity probe using TCP connection attempts to configured numeric targets
+ * on HTTPS port 443. Measured latency is TCP connect latency (time to establish the TCP
+ * connection), not ICMP round-trip time. Separate reachability checks are retained only as an
+ * optional packet-loss diagnostic and never decide primary connectivity status.
+ */
 public final class InetInternetHealthProbe implements InternetHealthProbe {
 
+    static final int HTTPS_PORT = 443;
     private static final Logger LOGGER =
             Logger.getLogger(InetInternetHealthProbe.class.getName());
 
     private final NetworkHealthConfiguration configuration;
     private final AddressResolver addressResolver;
+    private final TcpConnector tcpConnector;
     private final ReachabilityCheck reachabilityCheck;
     private final Clock clock;
 
     public InetInternetHealthProbe(NetworkHealthConfiguration configuration) {
-        this(configuration, NumericAddressParser::parse,
+        this(configuration, NumericAddressParser::parse, (SocketFactory) Socket::new,
                 (address, timeoutMillis) -> address.isReachable(timeoutMillis),
                 Clock.systemUTC());
     }
@@ -38,25 +48,61 @@ public final class InetInternetHealthProbe implements InternetHealthProbe {
     InetInternetHealthProbe(
             NetworkHealthConfiguration configuration,
             AddressResolver addressResolver,
+            SocketFactory socketFactory,
+            ReachabilityCheck reachabilityCheck,
+            Clock clock) {
+        this(configuration, addressResolver,
+                socketConnector(Objects.requireNonNull(socketFactory, "socketFactory")),
+                reachabilityCheck, clock);
+    }
+
+    InetInternetHealthProbe(
+            NetworkHealthConfiguration configuration,
+            AddressResolver addressResolver,
+            TcpConnector tcpConnector,
             ReachabilityCheck reachabilityCheck,
             Clock clock) {
         this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.addressResolver = Objects.requireNonNull(addressResolver, "addressResolver");
+        this.tcpConnector = Objects.requireNonNull(tcpConnector, "tcpConnector");
         this.reachabilityCheck = Objects.requireNonNull(reachabilityCheck, "reachabilityCheck");
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    private static TcpConnector socketConnector(SocketFactory socketFactory) {
+        return (address, port, timeoutMillis) -> {
+            Socket socket = socketFactory.create();
+            try {
+                long startedAt = System.nanoTime();
+                socket.connect(new InetSocketAddress(address, port), timeoutMillis);
+                return System.nanoTime() - startedAt;
+            } finally {
+                closeSocket(socket);
+            }
+        };
+    }
+
+    private static void closeSocket(Socket socket) {
+        if (socket == null) {
+            return;
+        }
+        try {
+            socket.close();
+        } catch (IOException exception) {
+            LOGGER.log(Level.FINE, "Failed to close internet TCP probe socket", exception);
+        }
     }
 
     @Override
     public HealthProbeResult measure() {
         List<Double> successfulLatencies = new ArrayList<>();
+        List<ResolvedTarget> validTargets = new ArrayList<>();
         int configuredTargets = configuration.externalTargets().size();
-        int targetsWithResponse = 0;
-        int targetsWithSuccess = 0;
-        int validTargets = 0;
-        int targetsWhoseSamplesAllThrew = 0;
         int sampleCount = configuration.latencySamples();
-        int successfulLossProbes = 0;
-        int failedLossProbes = 0;
+        int timeoutMillis = Math.toIntExact(
+                configuration.internetProbeTimeout().toMillis());
+        int targetsWithSuccess = 0;
+        int successfulSamples = 0;
 
         for (String target : configuration.externalTargets()) {
             InetAddress address;
@@ -71,103 +117,128 @@ public final class InetInternetHealthProbe implements InternetHealthProbe {
                 LOGGER.warning("Internet health target is not a valid numeric address: " + target);
                 continue;
             }
-            validTargets++;
+            validTargets.add(new ResolvedTarget(target, address));
             int targetSuccesses = 0;
-            int targetResponses = 0;
-            int targetExceptions = 0;
             for (int sample = 1; sample <= sampleCount; sample++) {
-                long probeStartedAt = System.nanoTime();
+                long elapsedNanos;
                 try {
-                    boolean reachable = reachabilityCheck.isReachable(address,
-                            Math.toIntExact(configuration.internetProbeTimeout().toMillis()));
-                    targetResponses++;
-                    if (reachable) {
-                        targetSuccesses++;
-                        successfulLatencies.add((System.nanoTime() - probeStartedAt)
-                                / 1_000_000.0);
-                    }
-                } catch (IOException | SecurityException exception) {
-                    targetExceptions++;
+                    elapsedNanos = Math.max(0L,
+                            tcpConnector.connect(address, HTTPS_PORT, timeoutMillis));
+                } catch (SocketTimeoutException exception) {
                     LOGGER.log(Level.WARNING,
-                            "Internet health probe failed for target " + target, exception);
+                            "Internet TCP connect probe " + sample + "/" + sampleCount
+                                    + " to " + target + ":" + HTTPS_PORT + " timed out after "
+                                    + timeoutMillis + " ms",
+                            exception);
+                    continue;
+                } catch (IOException | SecurityException exception) {
+                    LOGGER.log(Level.WARNING,
+                            "Internet TCP connect probe " + sample + "/" + sampleCount
+                                    + " to " + target + ":" + HTTPS_PORT + " failed",
+                            exception);
+                    continue;
                 }
-            }
-            if (targetResponses > 0) {
-                targetsWithResponse++;
+                targetSuccesses++;
+                successfulSamples++;
+                successfulLatencies.add(elapsedNanos / 1_000_000.0);
             }
             if (targetSuccesses > 0) {
                 targetsWithSuccess++;
-            }
-            if (targetResponses == 0 && targetExceptions > 0) {
-                targetsWhoseSamplesAllThrew++;
-            }
-            if (targetSuccesses == 0) {
+            } else {
                 LOGGER.log(Level.INFO,
-                        "Internet health target {0} had no successful responses ({1} samples)",
-                        new Object[]{target, sampleCount});
+                        "Internet health target {0}:{1} had no successful TCP connections "
+                                + "({2} samples)",
+                        new Object[]{target, HTTPS_PORT, sampleCount});
             }
-
-            int targetLossSuccesses = 0;
-            int targetLossFailures = 0;
-            for (int probe = 1; probe <= configuration.packetLossProbeCount(); probe++) {
-                try {
-                    if (reachabilityCheck.isReachable(address,
-                            Math.toIntExact(configuration.packetLossProbeTimeout().toMillis()))) {
-                        targetLossSuccesses++;
-                    } else {
-                        targetLossFailures++;
-                    }
-                } catch (IOException | SecurityException exception) {
-                    LOGGER.log(Level.WARNING,
-                            "Internet packet-loss probe failed for target " + target, exception);
-                }
-            }
-            successfulLossProbes += targetLossSuccesses;
-            failedLossProbes += targetLossFailures;
-            LOGGER.log(Level.INFO,
-                    "Internet packet loss target {0}: {1}/{2} failed probes",
-                    new Object[]{target, targetLossFailures,
-                            targetLossSuccesses + targetLossFailures});
         }
 
-        HealthStatus status = assess(configuredTargets, validTargets,
-                targetsWithResponse, targetsWithSuccess, targetsWhoseSamplesAllThrew,
-                sampleCount, successfulLatencies.size());
+        HealthStatus status = assess(configuredTargets, validTargets.size(),
+                targetsWithSuccess, successfulSamples, sampleCount);
         Optional<LatencyMeasurement> latency = MeasurementStatistics.latency(
                 String.join(", ", configuration.externalTargets()),
                 successfulLatencies, clock.instant());
-        Optional<PacketLossMeasurement> packetLoss = MeasurementStatistics.packetLoss(
-                String.join(", ", configuration.externalTargets()),
-                successfulLossProbes, failedLossProbes, clock.instant());
+        Optional<PacketLossMeasurement> packetLoss = measureReachabilityDiagnostic(validTargets);
         LOGGER.log(Level.INFO,
-                "Internet health: status={0}, respondingTargets={1}/{2}, " +
-                        "successfulSamples={3}/{4}, latency={5}, packetLoss={6}",
-                new Object[]{status, targetsWithSuccess, configuredTargets,
-                        successfulLatencies.size(), validTargets * sampleCount,
+                "Internet health (TCP connect port {0}): status={1}, "
+                        + "targetsWithSuccessfulTcp={2}/{3}, successfulSamples={4}/{5}, "
+                        + "tcpConnectLatency={6}, reachabilityPacketLossDiagnostic={7}",
+                new Object[]{HTTPS_PORT, status, targetsWithSuccess, configuredTargets,
+                        successfulSamples, validTargets.size() * sampleCount,
                         formatLatency(latency), formatPacketLoss(packetLoss)});
         return new HealthProbeResult(status, latency, packetLoss);
+    }
+
+    /**
+     * Runs optional Java reachability checks only as packet-loss diagnostics. A target whose
+     * reachability checks never succeed cannot establish meaningful packet-loss evidence (for
+     * example when ICMP is filtered), so its failed checks are not reported as measured loss.
+     */
+    private Optional<PacketLossMeasurement> measureReachabilityDiagnostic(
+            List<ResolvedTarget> validTargets) {
+        int successfulLossProbes = 0;
+        int failedLossProbes = 0;
+        int timeoutMillis = Math.toIntExact(
+                configuration.packetLossProbeTimeout().toMillis());
+        for (ResolvedTarget target : validTargets) {
+            int targetSuccesses = 0;
+            int targetFailures = 0;
+            int targetExceptions = 0;
+            for (int probe = 1; probe <= configuration.packetLossProbeCount(); probe++) {
+                try {
+                    if (reachabilityCheck.isReachable(target.address(), timeoutMillis)) {
+                        targetSuccesses++;
+                    } else {
+                        targetFailures++;
+                    }
+                } catch (IOException | RuntimeException exception) {
+                    targetExceptions++;
+                    LOGGER.log(Level.WARNING,
+                            "Internet reachability diagnostic failed for target "
+                                    + target.target(),
+                            exception);
+                }
+            }
+            if (targetSuccesses == 0) {
+                if (targetFailures > 0 || targetExceptions > 0) {
+                    LOGGER.log(Level.INFO,
+                            "Internet ICMP/reachability packet-loss diagnostic unavailable for "
+                                    + "target {0}; no reachability response was observed in {1} "
+                                    + "probes",
+                            new Object[]{target.target(),
+                                    targetFailures + targetExceptions});
+                }
+                continue;
+            }
+            successfulLossProbes += targetSuccesses;
+            failedLossProbes += targetFailures;
+            LOGGER.log(Level.INFO,
+                    "Internet reachability diagnostic target {0}: {1}/{2} failed probes",
+                    new Object[]{target.target(), targetFailures,
+                            targetSuccesses + targetFailures});
+        }
+        return MeasurementStatistics.packetLoss(
+                String.join(", ", configuration.externalTargets()),
+                successfulLossProbes, failedLossProbes, clock.instant());
     }
 
     private HealthStatus assess(
             int configuredTargets,
             int validTargets,
-            int targetsWithResponse,
             int targetsWithSuccess,
-            int targetsWhoseSamplesAllThrew,
-            int samplesPerTarget,
-            int successfulSamples) {
+            int successfulSamples,
+            int samplesPerTarget) {
         if (validTargets == 0) {
             return HealthStatus.UNKNOWN;
         }
-        if (targetsWithSuccess == configuredTargets && validTargets == configuredTargets
+        if (validTargets == configuredTargets
+                && targetsWithSuccess == validTargets
                 && successfulSamples == validTargets * samplesPerTarget) {
             return HealthStatus.HEALTHY;
         }
         if (successfulSamples > 0) {
             return HealthStatus.DEGRADED;
         }
-        if (targetsWithResponse == validTargets && validTargets == configuredTargets
-                && targetsWhoseSamplesAllThrew == 0) {
+        if (validTargets == configuredTargets) {
             return HealthStatus.UNAVAILABLE;
         }
         return HealthStatus.UNKNOWN;
@@ -185,6 +256,8 @@ public final class InetInternetHealthProbe implements InternetHealthProbe {
                 .orElse("unavailable");
     }
 
+    private record ResolvedTarget(String target, InetAddress address) {}
+
     @FunctionalInterface
     interface AddressResolver {
         InetAddress resolve(String target);
@@ -193,5 +266,20 @@ public final class InetInternetHealthProbe implements InternetHealthProbe {
     @FunctionalInterface
     interface ReachabilityCheck {
         boolean isReachable(InetAddress address, int timeoutMillis) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface SocketFactory {
+        Socket create() throws IOException;
+    }
+
+    /**
+     * Opens a TCP connection and returns its connect duration in nanoseconds. Implementations must
+     * throw {@link IOException} (including {@link SocketTimeoutException}) when connection
+     * establishment fails.
+     */
+    @FunctionalInterface
+    interface TcpConnector {
+        long connect(InetAddress address, int port, int timeoutMillis) throws IOException;
     }
 }

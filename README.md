@@ -81,7 +81,7 @@ An unavailable gateway is reported as a local connectivity failure. Gateway, int
 
 ### SQLite health history
 
-`SqliteNetworkHealthHistoryRepository` appends snapshots, measurements, assessment text, detected conditions, and contributing evidence. Gateway, internet, and DNS latency statistics and packet-loss counts retain their precision and individual measurement timestamps. Missing optional measurements remain absent. Normalized child tables hold DNS failure hostnames and assessment details; existing device tables are not changed. Writes use a transaction, so a failed child insert rolls back the parent snapshot too.
+`SqliteNetworkHealthHistoryRepository` appends snapshots, measurements, assessment text, detected conditions, and contributing evidence. Gateway, external TCP connect, and DNS latency statistics and packet-loss counts retain their precision and individual measurement timestamps. Missing optional measurements remain absent. Normalized child tables hold DNS failure hostnames and assessment details; existing device tables are not changed. Writes use a transaction, so a failed child insert rolls back the parent snapshot too.
 
 History queries are bounded (1–1000 results) and ordered newest first. From Java:
 
@@ -102,9 +102,9 @@ The gateway probe reuses `SystemGatewayResolver` to find the current default gat
 
 ### Internet connectivity
 
-The internet probe checks multiple configured numeric IP targets. All configured targets must respond to all samples for `HEALTHY`. Any successful response with partial failures is `DEGRADED`. If every configured target completes its samples without a successful response, status is `UNAVAILABLE`. Invalid targets or exceptions that leave insufficient evidence produce `UNKNOWN`.
+The internet probe opens TCP connections to each configured numeric IP target on port 443 (HTTPS). It does not introduce DNS resolution and does not use `InetAddress.isReachable()` for the primary connectivity decision. All configured targets must establish TCP connections for all samples for `HEALTHY`. Any successful connection with partial failures is `DEGRADED`. If every valid configured target fails across all samples, status is `UNAVAILABLE`. Invalid targets or failures that leave insufficient evidence produce `UNKNOWN`. Connection attempts are bounded by `netscope.health.internet.timeout-ms`, and every socket is closed after the attempt whether it succeeds or fails.
 
-Internet latency combines successful samples across configured targets. Gateway and internet measurements include minimum, average, and maximum response time and the successful sample count. Failed probes are not included as zero-millisecond latency samples. Missing measurements are displayed as unavailable.
+Internet latency is TCP connect latency: the elapsed time to establish the TCP connection for each successful sample across configured targets. It is not ICMP round-trip time and does not include TLS or HTTP exchange time. Gateway and internet measurements include minimum, average, and maximum latency and the successful sample count. Failed connections are not included as zero-millisecond latency samples. Missing measurements are displayed as unavailable.
 
 ### DNS health
 
@@ -114,9 +114,11 @@ DNS status is `HEALTHY` when every configured query succeeds, `DEGRADED` when th
 
 ### Packet loss and latency analysis
 
-Gateway and internet probes perform additional reachability checks for packet-loss measurements. The percentage is calculated as `failed probes / completed probes × 100`. Only calls that return a reachable or unreachable result enter the counts; exceptions are excluded and logged, so partial measurements can have fewer probes than configured. The probe count and timeout are bounded by configuration.
+Gateway and internet probes still perform separate Java reachability checks for packet-loss diagnostics. For the internet probe this diagnostic never determines the connectivity status: failed reachability checks cannot turn successful TCP connectivity into `UNAVAILABLE`. The percentage is calculated as `failed probes / completed probes × 100`. Only calls that return a reachable or unreachable result enter the counts; exceptions are excluded and logged, so partial measurements can have fewer probes than configured. The probe count and timeout are bounded by configuration.
 
-Packet-loss and latency data use Java's platform-dependent reachability API and are not guaranteed to represent pure ICMP packet loss. A successful Java reachability result also does not guarantee application-level connectivity.
+Because filtered or blocked reachability cannot establish meaningful packet-loss evidence, an internet target with no reachable response across its diagnostic probes has its failed probes excluded from the internet packet-loss measurement. If no target produces a reachable response, the internet packet-loss diagnostic is reported as unavailable rather than 100% loss. When at least one target responds, the diagnostic reflects only probes with reachability evidence, so its total probe count can be lower than configured.
+
+Gateway and internet packet-loss diagnostics use Java's platform-dependent reachability API and are not guaranteed to represent pure ICMP packet loss. Internet TCP connect latency and connectivity results come from separate TCP connection attempts.
 
 `NetworkQualityAnalyzer` classifies each available latency and loss measurement, without producing a numeric score. It requires at least two successful latency samples or two completed packet-loss probes. With sufficient data, any poor metric yields `POOR`; otherwise any elevated/degraded metric yields `ELEVATED`; if all available metrics are good, it yields `GOOD`. If no metric has enough samples, it yields `UNKNOWN`.
 
@@ -407,7 +409,9 @@ For a React development server, set `NETSCOPE_API_CORS_ALLOWED_ORIGINS=http://lo
 
 ### Measurement limitations
 
-Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run continuously on a dedicated scheduler (default every 10 seconds) and each run appends a snapshot; stale snapshots can still occur if checks or persistence fail or the service is paused. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
+Internet connectivity and latency use TCP connection attempts to configured numeric IP targets on port 443, so they reflect usable TCP connectivity without relying on ICMP reachability; TCP connect latency is not ping/ICMP round-trip time. A target that accepts TCP on port 443 but blocks ICMP is therefore still reported healthy. Conversely, a firewall that blocks outbound port 443 will be reported unavailable even if the host answers ICMP. These checks do not complete a TLS handshake or HTTP request, so they do not prove application-level service health. DNS is measured separately.
+
+Gateway packet-loss diagnostics and the separate internet packet-loss diagnostic use Java `InetAddress.isReachable()`, which is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage; internet diagnostic failures without any reachable response are treated as unavailable rather than 100% loss. DNS timings may include operating-system resolver caching. Health checks run continuously on a dedicated scheduler (default every 10 seconds) and each run appends a snapshot; stale snapshots can still occur if checks or persistence fail or the service is paused. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
 
 ## React dashboard
 
@@ -416,7 +420,7 @@ Feature 11 adds a standalone React and TypeScript Vite app under `frontend/` in 
 Batch 2 replaces the feature placeholders with real pages:
 
 - **Devices (`/devices`)** — inventory from `GET /api/v1/devices` with status summaries derived only from returned monitoring statuses, search by hostname/IP/MAC/UUID, status and discovery-source filters, sortable columns, and an accessible expanded detail panel. No device-detail endpoint exists, so none is faked.
-- **Network health (`/health`)** — latest persisted health snapshot with connectivity overview, quality classification, measurement cards, gateway/external/DNS details, snapshot age/staleness, and continuous-assessment context. The page polls the latest snapshot every 5 seconds while retaining its retry policy. Recharts latency and packet-loss history charts use persisted snapshots only.
+- **Network health (`/health`)** — latest persisted health snapshot with connectivity overview, quality classification, measurement cards, gateway/external/DNS details, snapshot age/staleness, and continuous-assessment context. Measurement cards and history tables label external latency as TCP connect latency (port 443) and external packet loss as a separate reachability diagnostic so the two are not confused. The page polls the latest snapshot every 5 seconds while retaining its retry policy. Recharts latency and packet-loss history charts use persisted snapshots only.
 - **Sentinel (`/sentinel` and `/sentinel/:reportId`)** — latest diagnostic report, finding counts by severity, finding explanations/actions/evidence, recent reports, and a detail route backed by `GET /api/v1/diagnostics/{id}`. Empty findings, missing reports, invalid IDs, and missing evidence have distinct states.
 - **History (`/history`)** — combined persisted health and diagnostic history, newest first, with client-side All/Health/Diagnostic tabs, finding counts, highest severity, and links to Sentinel report detail. This does not imply server-side date filtering or pagination, which the API does not provide.
 - **Routing** — real 404 page for unknown routes, dynamic page titles, correct sidebar active states (including Sentinel detail), and working back/forward navigation.

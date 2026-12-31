@@ -9,6 +9,7 @@ import com.netscope.core.model.GatewayInfo;
 import com.netscope.core.model.LocalSubnet;
 import com.netscope.core.model.NetworkInterfaceInfo;
 import com.netscope.discovery.NetScopeRuntime;
+import com.netscope.discovery.NetScopeRuntimeStatus;
 import com.netscope.monitoring.DiagnosticCategory;
 import com.netscope.monitoring.DiagnosticConfidence;
 import com.netscope.monitoring.DiagnosticEvidence;
@@ -53,6 +54,7 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -79,6 +81,9 @@ class NetScopeApiTest {
         when(runtime.subnet()).thenReturn(Optional.empty());
         when(runtime.devices()).thenReturn(List.of());
         when(runtime.monitoringSnapshot()).thenReturn(List.of());
+        when(runtime.managementStatus()).thenReturn(new NetScopeRuntimeStatus(
+                NetScopeRuntimeStatus.State.RUNNING, STARTED, STARTED, true,
+                "NetScope runtime is operational."));
     }
 
     @Test
@@ -97,6 +102,64 @@ class NetScopeApiTest {
                 .andExpect(jsonPath("$.apiStatus").value("UP"))
                 .andExpect(jsonPath("$.startedAt").value("2026-12-01T10:15:30Z"))
                 .andExpect(jsonPath("$.serverTime").exists());
+    }
+
+    @Test
+    void systemEndpointReflectsRuntimeLifecycleState() throws Exception {
+        for (var testCase : List.of(
+                new Object[]{NetScopeRuntimeStatus.State.RUNNING, "UP"},
+                new Object[]{NetScopeRuntimeStatus.State.RESTARTING, "OUT_OF_SERVICE"},
+                new Object[]{NetScopeRuntimeStatus.State.RESETTING, "OUT_OF_SERVICE"},
+                new Object[]{NetScopeRuntimeStatus.State.STOPPED, "DOWN"},
+                new Object[]{NetScopeRuntimeStatus.State.ERROR, "DOWN"})) {
+            var state = (NetScopeRuntimeStatus.State) testCase[0];
+            var expected = (String) testCase[1];
+            when(runtime.managementStatus()).thenReturn(
+                    new NetScopeRuntimeStatus(state, STARTED, STARTED, false, "Test"));
+
+            mvc.perform(get("/api/v1/system"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.apiStatus").value(expected));
+        }
+    }
+
+    @Test
+    void managementEndpointsExposeSafeStatusAndDelegateLifecycleOperations() throws Exception {
+        NetScopeRuntimeStatus status = new NetScopeRuntimeStatus(
+                NetScopeRuntimeStatus.State.RUNNING, STARTED, STARTED, true,
+                "NetScope runtime is operational.");
+        when(runtime.managementStatus()).thenReturn(status);
+        when(runtime.restart()).thenReturn(status);
+        when(runtime.resetAllData("RESET")).thenReturn(status);
+
+        mvc.perform(get("/api/v1/system/management/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("RUNNING"))
+                .andExpect(jsonPath("$.backendStatus").value("RUNNING"))
+                .andExpect(jsonPath("$.collectorStatus").value("RUNNING"))
+                .andExpect(jsonPath("$.lastSuccessfulStartupAt").value("2026-12-01T10:15:30Z"));
+        mvc.perform(post("/api/v1/system/management/restart"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("RUNNING"));
+        mvc.perform(post("/api/v1/system/management/reset")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new com.netscope.api.dto.SystemResetRequest("RESET"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("RUNNING"));
+        org.mockito.Mockito.verify(runtime).resetAllData("RESET");
+    }
+
+    @Test
+    void resettingStatusPreservesResettingBackendAndCollectorStates() throws Exception {
+        when(runtime.managementStatus()).thenReturn(new NetScopeRuntimeStatus(
+                NetScopeRuntimeStatus.State.RESETTING, STARTED, STARTED, false,
+                "Persistent NetScope data is being reset."));
+
+        mvc.perform(get("/api/v1/system/management/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("RESETTING"))
+                .andExpect(jsonPath("$.backendStatus").value("RESETTING"))
+                .andExpect(jsonPath("$.collectorStatus").value("RESTARTING"));
     }
 
     @Test

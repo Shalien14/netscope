@@ -24,6 +24,7 @@ import type {
   TrafficConfidenceDistributionResponse,
   TrafficAttributionDecisionResponse,
   TrafficSourceSelectionDecisionResponse,
+  SystemManagementResponse,
 } from '../../src/types/api'
 
 export type ApiRouteName =
@@ -49,6 +50,7 @@ export type ApiRouteName =
   | 'trafficConfidenceDistribution'
   | 'trafficAttributionDecisions'
   | 'trafficSourceSelectionDecisions'
+  | 'systemManagementStatus'
 
 export interface ApiData {
   system: SystemResponse
@@ -73,6 +75,7 @@ export interface ApiData {
   trafficConfidenceDistribution: TrafficConfidenceDistributionResponse
   trafficAttributionDecisions: TrafficAttributionDecisionResponse[]
   trafficSourceSelectionDecisions: TrafficSourceSelectionDecisionResponse[]
+  systemManagementStatus: SystemManagementResponse
 }
 
 export interface MockContext {
@@ -393,6 +396,7 @@ export function buildApiData(now: number = Date.now()): ApiData {
     trafficConfidenceDistribution: { generatedAt: latestTs, period: 'day', window: { from: oldestTs, toInclusive: latestTs }, available: false, detail: 'No attribution data is available.', buckets: [] },
     trafficAttributionDecisions: [],
     trafficSourceSelectionDecisions: [],
+    systemManagementStatus: { state: 'RUNNING', backendStatus: 'RUNNING', collectorStatus: 'STOPPED', startedAt: latestTs, lastSuccessfulStartupAt: latestTs, detail: 'NetScope runtime is operational.' },
   }
 }
 
@@ -418,6 +422,7 @@ const ROUTE_BY_PATH: Record<string, ApiRouteName> = {
   'traffic/confidence-distribution': 'trafficConfidenceDistribution',
   'traffic/attribution/decisions': 'trafficAttributionDecisions',
   'traffic/source-selection/decisions': 'trafficSourceSelectionDecisions',
+  'system/management/status': 'systemManagementStatus',
 }
 
 function capHistory<T>(items: T[], url: URL, defaultLimit: number) {

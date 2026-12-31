@@ -22,6 +22,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -379,6 +380,39 @@ class SseEventStreamServiceTest {
                     .noneMatch(name -> name.startsWith("netscope-sse-")));
         } finally {
             hub.close();
+        }
+    }
+
+    @Test
+    void runtimeReplacementClosesOldConnectionsAndNewConnectionsUseReplacementHub() throws Exception {
+        InProcessNetScopeEventHub oldHub = new InProcessNetScopeEventHub(16, 16);
+        InProcessNetScopeEventHub replacementHub = new InProcessNetScopeEventHub(16, 16);
+        AtomicReference<InProcessNetScopeEventHub> current = new AtomicReference<>(oldHub);
+        List<FakeEmitter> emitters = new CopyOnWriteArrayList<>();
+        SseEventStreamService service = new SseEventStreamService(
+                current::get, objectMapper, 60_000, 30_000, 2, 16, 16,
+                timeout -> { FakeEmitter emitter = new FakeEmitter(timeout); emitters.add(emitter); return emitter; });
+        try {
+            service.subscribe(null);
+            FakeEmitter oldEmitter = emitters.getFirst();
+            assertEquals(":connected\n\n", oldEmitter.frames.poll(1, TimeUnit.SECONDS));
+            assertEquals(1, service.activeConnectionCount());
+
+            current.set(replacementHub);
+            oldHub.close();
+            awaitTrue(() -> oldEmitter.completes.get() >= 1);
+            awaitTrue(() -> service.activeConnectionCount() == 0);
+
+            service.subscribe(null);
+            FakeEmitter newEmitter = emitters.get(1);
+            assertEquals(":connected\n\n", newEmitter.frames.poll(1, TimeUnit.SECONDS));
+            replacementHub.publish(deviceEvent(DeviceStatus.ONLINE, DeviceStatus.OFFLINE, 1));
+            assertEquals("1", Frame.parse(newEmitter.takeFrame()).id());
+            assertNull(oldEmitter.frames.poll(80, TimeUnit.MILLISECONDS));
+        } finally {
+            service.close();
+            oldHub.close();
+            replacementHub.close();
         }
     }
 

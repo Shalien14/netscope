@@ -19,8 +19,8 @@ const HistoryPage = lazy(() =>
   import('../features/history/HistoryPage').then((module) => ({ default: module.HistoryPage })))
 const TrafficPage = lazy(() =>
   import('../features/traffic/TrafficPage').then((module) => ({ default: module.TrafficPage })))
-const FeaturePlaceholder = lazy(() =>
-  import('../features/overview/FeaturePlaceholder').then((module) => ({ default: module.FeaturePlaceholder })))
+const SettingsPage = lazy(() =>
+  import('../features/settings/SettingsPage').then((module) => ({ default: module.SettingsPage })))
 
 export const appRoutes: RouteObject[] = [
   {
@@ -33,7 +33,7 @@ export const appRoutes: RouteObject[] = [
       { path: 'sentinel', element: <SentinelPage /> },
       { path: 'sentinel/:reportId', element: <SentinelDetailPage /> },
       { path: 'history', element: <HistoryPage /> },
-      { path: 'settings', element: <FeaturePlaceholder title="Settings" detail="Dashboard connection settings use environment configuration for this foundation release." /> },
+      { path: 'settings', element: <SettingsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

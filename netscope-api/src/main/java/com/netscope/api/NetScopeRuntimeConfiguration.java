@@ -2,6 +2,7 @@ package com.netscope.api;
 
 import com.netscope.discovery.NetScopeRuntime;
 import com.netscope.discovery.NetScopeRuntimeFactory;
+import com.netscope.discovery.NetScopeRuntimeManager;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,6 +16,6 @@ public class NetScopeRuntimeConfiguration {
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(NetScopeRuntime.class)
     NetScopeRuntime netScopeRuntime() throws IOException, SQLException {
-        return NetScopeRuntimeFactory.start();
+        return new NetScopeRuntimeManager(NetScopeRuntimeFactory.start());
     }
 }

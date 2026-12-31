@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
-import { ApiRequestError, apiGet } from './client'
+import { ApiRequestError, apiGet, apiPost } from './client'
 import type {
   DeviceResponse,
   DiagnosticHistoryResponse,
@@ -26,6 +26,7 @@ import type {
   TrafficAttributionDecisionResponse,
   TrafficSourceSelectionDecisionResponse,
   TrafficAuditPageResponse,
+  SystemManagementResponse,
 } from '../../types/api'
 
 const FRESH_FOR = 20_000
@@ -56,6 +57,7 @@ export function retryQuery(failureCount: number, error: Error): boolean {
 
 export const queryKeys = {
   system: ['system'] as const,
+  systemManagement: ['system', 'management', 'status'] as const,
   interfaces: ['network', 'interfaces'] as const,
   gateway: ['network', 'gateway'] as const,
   subnet: ['network', 'subnet'] as const,
@@ -107,6 +109,23 @@ export const systemQuery = () => queryOptions({
   staleTime: 10_000,
   refetchInterval: 30_000,
   retry: false,
+})
+
+export const systemManagementStatusQuery = () => queryOptions({
+  queryKey: queryKeys.systemManagement,
+  queryFn: ({ signal }) => apiGet<SystemManagementResponse>('system/management/status', { signal }),
+  staleTime: 2_000,
+  refetchInterval: 3_000,
+  retry: retryQuery,
+})
+
+export const restartSystemMutation = () => ({
+  mutationFn: () => apiPost<SystemManagementResponse>('system/management/restart'),
+})
+
+export const resetSystemMutation = () => ({
+  mutationFn: (confirmation: string) => apiPost<SystemManagementResponse, { confirmation: string }>(
+    'system/management/reset', { confirmation }),
 })
 
 export const interfacesQuery = () => queryOptions({

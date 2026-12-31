@@ -6,6 +6,15 @@ export interface SystemResponse {
   serverTime: string
 }
 
+export interface SystemManagementResponse {
+  state: 'RUNNING' | 'RESTARTING' | 'RESETTING' | 'STOPPED' | 'ERROR' | string
+  backendStatus: string
+  collectorStatus: string
+  startedAt?: string
+  lastSuccessfulStartupAt?: string
+  detail: string
+}
+
 export interface NetworkInterfaceResponse {
   name: string
   displayName: string

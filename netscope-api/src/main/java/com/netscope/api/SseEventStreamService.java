@@ -156,6 +156,7 @@ public final class SseEventStreamService implements AutoCloseable {
                 throw new EventStreamUnavailableException("Live event stream is not available.");
             }
             try {
+                connection.attachHubCloseRegistration(hub.onClose(connection::terminate));
                 NetScopeEventSubscription subscription;
                 if (lastEventId == null) {
                     subscription = hub.subscribe(connection::offer);
@@ -284,6 +285,7 @@ public final class SseEventStreamService implements AutoCloseable {
         private boolean ready;
         private boolean draining;
         private NetScopeEventSubscription subscription;
+        private AutoCloseable hubCloseRegistration;
 
         private Connection(SseEmitter emitter) {
             this.emitter = emitter;
@@ -311,6 +313,15 @@ public final class SseEventStreamService implements AutoCloseable {
             if (alreadyTerminated) {
                 newSubscription.close();
             }
+        }
+
+        private void attachHubCloseRegistration(AutoCloseable registration) {
+            boolean alreadyTerminated;
+            synchronized (stateLock) {
+                alreadyTerminated = terminated.get();
+                if (!alreadyTerminated) hubCloseRegistration = registration;
+            }
+            if (alreadyTerminated) closeRegistration(registration);
         }
 
         /** Flushes response headers promptly so native EventSource fires its open event. */
@@ -498,10 +509,14 @@ public final class SseEventStreamService implements AutoCloseable {
 
         private void cleanup() {
             NetScopeEventSubscription toClose;
+            AutoCloseable hubRegistration;
             synchronized (stateLock) {
                 toClose = subscription;
                 subscription = null;
+                hubRegistration = hubCloseRegistration;
+                hubCloseRegistration = null;
             }
+            closeRegistration(hubRegistration);
             if (toClose != null) {
                 try {
                     toClose.close();
@@ -511,6 +526,14 @@ public final class SseEventStreamService implements AutoCloseable {
             }
             connections.remove(this);
             outbound.clear();
+        }
+
+        private void closeRegistration(AutoCloseable registration) {
+            if (registration == null) return;
+            try { registration.close(); }
+            catch (Exception exception) {
+                LOGGER.log(Level.FINE, "SSE hub-close registration cleanup failed", exception);
+            }
         }
     }
 

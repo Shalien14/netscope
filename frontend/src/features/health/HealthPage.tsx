@@ -231,7 +231,7 @@ function MeasurementGrid({ health }: { health: HealthResponse }) {
         available={Boolean(health.gatewayLatency)}
       />
       <MeasurementCard
-        title="External latency"
+        title="External TCP connect latency"
         target={health.externalLatency?.target}
         rows={latencyRows(health.externalLatency)}
         measuredAt={health.externalLatency?.measuredAt}
@@ -252,7 +252,7 @@ function MeasurementGrid({ health }: { health: HealthResponse }) {
         available={Boolean(health.gatewayPacketLoss)}
       />
       <MeasurementCard
-        title="External packet loss"
+        title="External packet-loss diagnostic"
         target={health.externalPacketLoss?.target}
         rows={packetLossRows(health.externalPacketLoss)}
         measuredAt={health.externalPacketLoss?.measuredAt}
@@ -278,15 +278,20 @@ function HealthInfoPanels({ health }: { health: HealthResponse }) {
         </div>
       </Panel>
 
-      <Panel title="External connectivity" eyebrow="INTERNET REACHABILITY">
+      <Panel title="External connectivity" eyebrow="TCP CONNECTIVITY">
         <div className="info-panel-body">
           <div className="inline-status"><span>Status</span><StatusLabel value={health.externalConnectivityStatus} /></div>
           <dl className="info-grid compact-info-grid">
-            <div><dt>Latency target</dt><dd>{health.externalLatency?.target || 'Not reported'}</dd></div>
-            <div><dt>Packet-loss target</dt><dd>{health.externalPacketLoss?.target || 'Not reported'}</dd></div>
-            <div><dt>Latency measured</dt><dd>{formatTimestamp(health.externalLatency?.measuredAt)}</dd></div>
-            <div><dt>Packet loss measured</dt><dd>{formatTimestamp(health.externalPacketLoss?.measuredAt)}</dd></div>
+            <div><dt>TCP connect target</dt><dd>{health.externalLatency?.target || 'Not reported'}</dd></div>
+            <div><dt>Packet-loss diagnostic target</dt><dd>{health.externalPacketLoss?.target || 'Not reported'}</dd></div>
+            <div><dt>TCP connect latency measured</dt><dd>{formatTimestamp(health.externalLatency?.measuredAt)}</dd></div>
+            <div><dt>Packet-loss diagnostic measured</dt><dd>{formatTimestamp(health.externalPacketLoss?.measuredAt)}</dd></div>
           </dl>
+          <p className="muted-note">
+            External status and latency use TCP connections to the configured numeric targets on port 443. TCP connect
+            latency is the time to establish the TCP connection, not ICMP round-trip time. Packet loss is a separate
+            reachability diagnostic and is unavailable when no reachability responses are observed.
+          </p>
         </div>
       </Panel>
 

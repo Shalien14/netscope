@@ -167,6 +167,27 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .empty-mark { color: #8a9bb0; font-size: 20px; line-height: .8; }
 .text-button { display: inline-flex; align-items: center; gap: 5px; padding: 0; color: #86bcf2; background: none; border: 0; font-size: 9px; cursor: pointer; }
 .text-button:hover { color: #c0e1ff; text-decoration: underline; }
+.settings-page { display: grid; gap: 16px; }
+.settings-intro { max-width: 760px; margin: 0 0 16px; color: #9aaabd; font-size: 10px; line-height: 1.55; }
+.management-status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.management-status-card, .management-startup { display: grid; gap: 8px; padding: 12px; background: #0f1a29; border: 1px solid #202e41; border-radius: 7px; }
+.management-status-card > div { display: flex; align-items: center; gap: 7px; color: #91a2b7; font-size: 9px; }
+.management-status-card strong, .management-startup strong { color: #e3ebf5; font-size: 13px; }
+.management-status-running strong { color: #69dca9; }.management-status-error strong { color: #f18b8f; }.management-status-restarting strong { color: #e9bd6e; }
+.management-startup span { color: #91a2b7; font-size: 9px; }
+.settings-status-detail { margin: 12px 0 0; color: #8596aa; font-size: 9px; }
+.settings-error { padding: 9px 10px; margin: 10px 0 0; color: #f0afb0; background: #2a1c25; border: 1px solid #5a3037; border-radius: 6px; font-size: 9px; }
+.management-actions { display: grid; gap: 10px; margin-top: 16px; }
+.management-action { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px; background: #101c2c; border: 1px solid #24354b; border-radius: 8px; }
+.management-action h3 { margin: 0; color: #dbe5f0; font-size: 11px; }.management-action p { max-width: 690px; margin: 5px 0 0; color: #8c9db1; font-size: 9px; line-height: 1.5; }
+.management-action-danger { border-color: #51323a; background: #1b1922; }
+.primary-button, .danger-button, .secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; border-radius: 6px; font-size: 9px; cursor: pointer; white-space: nowrap; }
+.primary-button { color: #eaf4ff; background: #1b4d79; border: 1px solid #3974a8; }.danger-button { color: #ffe7e8; background: #6b3039; border: 1px solid #a4515b; }.secondary-button { color: #d6e4f2; background: #162b43; border: 1px solid #31506e; }
+.primary-button:disabled, .danger-button:disabled, .secondary-button:disabled { opacity: .55; cursor: progress; }
+.management-dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(3, 9, 16, .75); }
+.management-dialog { width: min(440px, 100%); padding: 18px; background: #101d2e; border: 1px solid #345170; border-radius: 10px; box-shadow: 0 18px 60px rgba(0,0,0,.4); }
+.management-dialog h2 { margin: 0; color: #e7eef7; font-size: 14px; }.management-dialog p { color: #a9b7c7; font-size: 10px; line-height: 1.5; }.management-dialog label { display: grid; gap: 6px; color: #d2deeb; font-size: 9px; }.management-dialog input { padding: 8px; color: #e6eef7; background: #0a1523; border: 1px solid #35506d; border-radius: 5px; }.management-dialog-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 16px; }
+@media (max-width: 680px) { .management-status-grid { grid-template-columns: 1fr; }.management-action { align-items: flex-start; flex-direction: column; }.management-action button { width: 100%; } }
 .sentinel-content { display: grid; gap: 11px; }
 .sentinel-summary-row { display: flex; align-items: center; gap: 9px; }
 .sentinel-icon { width: 33px; height: 33px; flex: 0 0 auto; display: grid; place-items: center; color: #e3b869; background: #2a251a; border: 1px solid #4b3c20; border-radius: 8px; }

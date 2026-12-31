@@ -9,8 +9,11 @@ import com.netscope.api.dto.HealthResponse;
 import com.netscope.api.dto.NetworkInterfaceResponse;
 import com.netscope.api.dto.SubnetResponse;
 import com.netscope.api.dto.SystemResponse;
+import com.netscope.api.dto.SystemManagementResponse;
+import com.netscope.api.dto.SystemResetRequest;
 import com.netscope.core.model.DeviceRecord;
 import com.netscope.discovery.NetScopeRuntime;
+import com.netscope.discovery.NetScopeRuntimeStatus;
 import com.netscope.monitoring.DeviceMonitoringSnapshot;
 import com.netscope.monitoring.DeviceStatus;
 import com.netscope.monitoring.StoredDiagnosticReport;
@@ -22,6 +25,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,7 +56,30 @@ public class NetScopeController {
     public SystemResponse system() {
         Package appPackage = NetScopeApiApplication.class.getPackage();
         String version = appPackage == null ? null : appPackage.getImplementationVersion();
-        return new SystemResponse("NetScope", version, "UP", runtime.startedAt(), Instant.now());
+        String apiStatus = switch (runtime.managementStatus().state()) {
+            case RUNNING -> "UP";
+            case RESTARTING, RESETTING -> "OUT_OF_SERVICE";
+            case STOPPED, ERROR -> "DOWN";
+        };
+        return new SystemResponse("NetScope", version, apiStatus, runtime.startedAt(), Instant.now());
+    }
+
+    @GetMapping("/system/management/status")
+    @Operation(summary = "Get backend and collector lifecycle status")
+    public SystemManagementResponse managementStatus() {
+        return managementResponse(runtime.managementStatus());
+    }
+
+    @PostMapping("/system/management/restart")
+    @Operation(summary = "Restart the in-process NetScope runtime while preserving data")
+    public SystemManagementResponse restart() {
+        return managementResponse(runtime.restart());
+    }
+
+    @PostMapping("/system/management/reset")
+    @Operation(summary = "Delete persistent NetScope data and initialize a fresh database")
+    public SystemManagementResponse reset(@RequestBody SystemResetRequest request) {
+        return managementResponse(runtime.resetAllData(request == null ? null : request.confirmation()));
     }
 
     @GetMapping("/network/interfaces")
@@ -182,6 +210,24 @@ public class NetScopeController {
                 device.lastObserved(),
                 monitoring == null ? DeviceStatus.UNKNOWN.name() : monitoring.status().status().name(),
                 monitoring == null ? null : monitoring.lastEvaluatedAt().orElse(null));
+    }
+
+    private static SystemManagementResponse managementResponse(NetScopeRuntimeStatus status) {
+        String backend = switch (status.state()) {
+            case RUNNING -> "RUNNING";
+            case RESTARTING -> "RESTARTING";
+            case RESETTING -> "RESETTING";
+            case STOPPED -> "STOPPED";
+            case ERROR -> "ERROR";
+        };
+        String collector = switch (status.state()) {
+            case RUNNING -> status.collectorRunning() ? "RUNNING" : "STOPPED";
+            case RESTARTING, RESETTING -> "RESTARTING";
+            case STOPPED -> "STOPPED";
+            case ERROR -> "ERROR";
+        };
+        return new SystemManagementResponse(status.state().name(), backend, collector,
+                status.startedAt(), status.lastSuccessfulStartupAt(), status.detail());
     }
 
     private String availableValue(String value) {

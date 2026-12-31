@@ -35,13 +35,13 @@ export function HealthHistoryTable({
             <table className="chart-data-table">
               <caption>
                 Average latency in milliseconds for each persisted health snapshot with a latency measurement, oldest
-                to newest.
+                to newest. External latency is TCP connect time on port 443, not ICMP round-trip time.
               </caption>
               <thead>
                 <tr>
                   <th scope="col">Snapshot time</th>
                   <th scope="col">Gateway latency</th>
-                  <th scope="col">External latency</th>
+                  <th scope="col">External TCP connect latency</th>
                 </tr>
               </thead>
               <tbody>
@@ -51,7 +51,7 @@ export function HealthHistoryTable({
                       <time dateTime={point.timestamp}>{formatTime(point.timestamp)}</time>
                     </th>
                     <td data-label="Gateway latency">{formatChartValue(point.gateway, ' ms')}</td>
-                    <td data-label="External latency">{formatChartValue(point.external, ' ms')}</td>
+                    <td data-label="External TCP connect latency">{formatChartValue(point.external, ' ms')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -67,13 +67,14 @@ export function HealthHistoryTable({
             <table className="chart-data-table">
               <caption>
                 Failed probe percentage for each persisted health snapshot with a packet-loss measurement, oldest to
-                newest.
+                newest. External packet loss is a separate reachability diagnostic and is omitted when no reachability
+                responses are observed.
               </caption>
               <thead>
                 <tr>
                   <th scope="col">Snapshot time</th>
                   <th scope="col">Gateway packet loss</th>
-                  <th scope="col">External packet loss</th>
+                  <th scope="col">External packet-loss diagnostic</th>
                 </tr>
               </thead>
               <tbody>
@@ -83,7 +84,7 @@ export function HealthHistoryTable({
                       <time dateTime={point.timestamp}>{formatTime(point.timestamp)}</time>
                     </th>
                     <td data-label="Gateway packet loss">{formatChartValue(point.gateway, '%')}</td>
-                    <td data-label="External packet loss">{formatChartValue(point.external, '%')}</td>
+                    <td data-label="External packet-loss diagnostic">{formatChartValue(point.external, '%')}</td>
                   </tr>
                 ))}
               </tbody>

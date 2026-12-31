@@ -479,7 +479,7 @@ test.describe('route-level code splitting', () => {
     // Initial load only fetched the overview route chunk and its lazy chart.
     expect(chunkLoaded('OverviewPage')).toBe(true)
     expect(chunkLoaded('LatencyTrendChart')).toBe(true)
-    for (const prefix of ['DevicesPage', 'HealthPage', 'SentinelPage', 'SentinelDetailPage', 'HistoryPage', 'FeaturePlaceholder', 'HealthHistoryCharts']) {
+    for (const prefix of ['DevicesPage', 'HealthPage', 'SentinelPage', 'SentinelDetailPage', 'HistoryPage', 'SettingsPage', 'HealthHistoryCharts']) {
       expect(chunkLoaded(prefix), `${prefix} chunk must not load before navigation`).toBe(false)
     }
 
@@ -515,11 +515,11 @@ test.describe('route-level code splitting', () => {
     await expect.poll(() => api.count('diagnosticDetail')).toBeGreaterThanOrEqual(1)
 
     await openNavTarget(page, 'Settings')
-    await expect(page.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible()
-    expect(chunkLoaded('FeaturePlaceholder')).toBe(true)
+    await expect(page.getByRole('heading', { level: 2, name: 'System Management' })).toBeVisible()
+    expect(chunkLoaded('SettingsPage')).toBe(true)
 
     // Every route chunk was fetched exactly once for the whole session.
-    for (const prefix of ['OverviewPage', 'DevicesPage', 'HealthPage', 'HealthHistoryCharts', 'HistoryPage', 'SentinelPage', 'SentinelDetailPage', 'FeaturePlaceholder']) {
+    for (const prefix of ['OverviewPage', 'DevicesPage', 'HealthPage', 'HealthHistoryCharts', 'HistoryPage', 'SentinelPage', 'SentinelDetailPage', 'SettingsPage']) {
       expect(chunkRequests.filter((file) => file.startsWith(`${prefix}-`)), `${prefix} should be requested once`).toHaveLength(1)
     }
     expect(runtime.errors).toEqual([])

@@ -72,7 +72,10 @@ describe('HealthPage', () => {
     expect(screen.getByText('2m old')).toBeInTheDocument()
     expect(screen.getByText(/checks network health continuously/i)).toBeInTheDocument()
     expect(screen.getByText('Gateway latency')).toBeInTheDocument()
-    expect(screen.getByText('External latency')).toBeInTheDocument()
+    expect(screen.getByText('External TCP connect latency')).toBeInTheDocument()
+    expect(screen.getByText('External packet-loss diagnostic')).toBeInTheDocument()
+    expect(screen.getByText(/TCP connect latency is the time to establish the TCP connection, not ICMP round-trip time/i)).toBeInTheDocument()
+    expect(screen.getByText(/Packet loss is a separate reachability diagnostic and is unavailable when no reachability responses are observed/i)).toBeInTheDocument()
     expect(screen.getByText('DNS resolution latency')).toBeInTheDocument()
     expect(screen.getByText('27.5 ms')).toBeInTheDocument()
     expect(screen.getByText('20.0%')).toBeInTheDocument()
@@ -130,6 +133,8 @@ describe('HealthPage', () => {
     renderHealth(latest, makeHealthHistory({ count: 2, snapshots: [latest, older] }))
 
     const latencyTable = screen.getByRole('table', { name: /Average latency in milliseconds for each persisted health snapshot/i })
+    expect(latencyTable).toHaveAccessibleName(/External latency is TCP connect time on port 443, not ICMP round-trip time/i)
+    expect(within(latencyTable).getByRole('columnheader', { name: 'External TCP connect latency' })).toBeInTheDocument()
     const latencyRows = within(latencyTable).getAllByRole('row')
     // Header row + oldest-to-newest data rows.
     expect(latencyRows).toHaveLength(3)
@@ -146,6 +151,8 @@ describe('HealthPage', () => {
     expect(latencyTable.querySelector('time[datetime="2026-12-01T10:22:00Z"]')).not.toBeNull()
 
     const lossTable = screen.getByRole('table', { name: /Failed probe percentage for each persisted health snapshot/i })
+    expect(lossTable).toHaveAccessibleName(/External packet loss is a separate reachability diagnostic/i)
+    expect(within(lossTable).getByRole('columnheader', { name: 'External packet-loss diagnostic' })).toBeInTheDocument()
     const lossRows = within(lossTable).getAllByRole('row')
     expect(lossRows).toHaveLength(3)
     expect(within(lossRows[1]).getAllByText('0.0%')).toHaveLength(2)
