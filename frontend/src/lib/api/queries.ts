@@ -191,8 +191,8 @@ export const trafficSummaryQuery = (period: TrafficPeriod = 'day') => queryOptio
 export const trafficRatesQuery = () => queryOptions({
   queryKey: queryKeys.trafficRates,
   queryFn: ({ signal }) => apiGet<TrafficRatesResponse>('traffic/rates', { signal }),
-  staleTime: 5_000,
-  refetchInterval: 10_000,
+  staleTime: 1_000,
+  refetchInterval: 2_000,
   retry: retryQuery,
 })
 

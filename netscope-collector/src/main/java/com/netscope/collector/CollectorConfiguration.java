@@ -24,7 +24,7 @@ public record CollectorConfiguration(
         String nftCommand,
         Duration commandTimeout
 ) {
-    public static final long DEFAULT_INTERVAL_SECONDS = 10;
+    public static final long DEFAULT_INTERVAL_SECONDS = 2;
     public static final long DEFAULT_RAW_RETENTION_HOURS = 168;
     public static final String ENABLED_PROPERTY = "netscope.traffic.enabled";
     public static final String INTERVAL_PROPERTY = "netscope.traffic.interval-seconds";
