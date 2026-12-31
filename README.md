@@ -34,6 +34,36 @@ mvn -pl netscope-discovery exec:java
 
 Startup performs the existing interface, gateway, ARP, and active subnet discovery. It then prints one Network Health snapshot and continues device monitoring at its configured interval. Press Ctrl+C to stop the application gracefully.
 
+### Database location
+
+Both the console entry point and the REST API use the shared runtime factory to open one SQLite database. The path is resolved in this order:
+
+1. Java system property `netscope.database.path`
+2. Environment variable `NETSCOPE_DATABASE_PATH`
+3. Default `data/netscope.db` (relative to the process working directory)
+
+Blank values are ignored, falling back to the next source. Parent directories are created when needed. Existing databases and migrations are preserved; pointing at a new path starts a separate database.
+
+For example, set the environment variable before starting either entry point:
+
+```sh
+export NETSCOPE_DATABASE_PATH=/var/lib/netscope/netscope.db
+mvn -pl netscope-api spring-boot:run
+```
+
+Or pass the Java system property to the console application:
+
+```sh
+mvn -Dnetscope.database.path=/var/lib/netscope/netscope.db -pl netscope-discovery exec:java
+```
+
+When starting the API with Maven, pass the property to the forked application JVM:
+
+```sh
+mvn -pl netscope-api spring-boot:run \
+    -Dspring-boot.run.jvmArguments='-Dnetscope.database.path=/var/lib/netscope/netscope.db'
+```
+
 ## Network Health Intelligence
 
 Feature 08 performs a one-shot health check during application startup. `NetworkHealthService` runs gateway, external reachability, and DNS probes independently. `NetworkHealthAssessor` combines those results with the network quality assessment into an explainable overall status. The complete report is appended to SQLite at `data/netscope.db`; every run creates a new historical record.

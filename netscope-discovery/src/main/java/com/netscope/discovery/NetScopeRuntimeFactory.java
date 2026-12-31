@@ -32,6 +32,7 @@ import com.netscope.monitoring.SentinelExecutionResult;
 import com.netscope.monitoring.SentinelRuntimeConfiguration;
 import com.netscope.monitoring.StoredDiagnosticReport;
 import com.netscope.storage.DatabaseInitializer;
+import com.netscope.storage.DatabasePathResolver;
 import com.netscope.storage.SqliteDeviceRegistry;
 import com.netscope.storage.SqliteDiagnosticHistoryRepository;
 import com.netscope.storage.SqliteNetworkHealthHistoryRepository;
@@ -65,6 +66,10 @@ public final class NetScopeRuntimeFactory {
 
     private NetScopeRuntimeFactory() {}
 
+    static DatabaseInitializer createDatabaseInitializer() {
+        return new DatabaseInitializer(DatabasePathResolver.resolve());
+    }
+
     public static NetScopeRuntime start() throws IOException, SQLException {
         return start(ignored -> { });
     }
@@ -92,7 +97,7 @@ public final class NetScopeRuntimeFactory {
             gateway = Optional.empty();
         }
 
-        DatabaseInitializer databaseInitializer = new DatabaseInitializer();
+        DatabaseInitializer databaseInitializer = createDatabaseInitializer();
         DeviceRegistry deviceRegistry = new SqliteDeviceRegistry(databaseInitializer);
         SqliteNetworkHealthHistoryRepository healthHistory =
                 new SqliteNetworkHealthHistoryRepository(databaseInitializer);
