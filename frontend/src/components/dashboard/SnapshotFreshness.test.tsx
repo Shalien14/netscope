@@ -83,7 +83,7 @@ describe('SnapshotFreshness', () => {
 
     expect(screen.getByText('Stale')).toBeInTheDocument()
     expect(screen.getByText(/more than 5 minutes old/i)).toBeInTheDocument()
-    expect(screen.getByText(/newer health data may not exist until the service restarts/i)).toBeInTheDocument()
+    expect(screen.getByText(/NetScope checks health continuously/i)).toBeInTheDocument()
     expect(screen.getByText(/Device presence is monitored separately about every 30 seconds/i)).toBeInTheDocument()
     expect(screen.getByText('5m old')).toBeInTheDocument()
   })

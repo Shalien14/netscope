@@ -225,7 +225,7 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'No health snapshot yet' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Health data unavailable' })).not.toBeInTheDocument()
-    expect(screen.getByText(/Health checks run during application startup/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Health checks run continuously while NetScope is running/i).length).toBeGreaterThanOrEqual(2)
     // The health panel shows the 404 empty state with its own heading context.
     expect(screen.getByText('No health snapshot')).toBeInTheDocument()
     expect(screen.queryByText('Health data unavailable')).not.toBeInTheDocument()

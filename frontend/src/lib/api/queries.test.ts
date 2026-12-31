@@ -113,4 +113,12 @@ describe('query keys and history factories', () => {
     const detailRetry = diagnosticQuery(31).retry as (failureCount: number, error: Error) => boolean
     expect(detailRetry(0, notFound)).toBe(false)
   })
+
+  it('polls latest health every five seconds with a short stale window', () => {
+    const query = healthQuery()
+    expect(query.queryKey).toEqual(queryKeys.health)
+    expect(query.staleTime).toBe(2_000)
+    expect(query.refetchInterval).toBe(5_000)
+    expect(query.retry).toBe(retryQuery)
+  })
 })

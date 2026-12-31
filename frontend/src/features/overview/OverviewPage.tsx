@@ -120,7 +120,7 @@ export function OverviewPage() {
               <span className="hero-status-icon"><Activity size={21} aria-hidden="true" /></span>
               <div>
                 <h2 id="health-heading">No health snapshot yet</h2>
-                <p>Health checks run during application startup, so an assessment will appear after the next startup check.</p>
+                <p>Health checks run continuously while NetScope is running, so an assessment will appear after the next health check.</p>
               </div>
               <Link className="hero-link" to="/health" aria-label="Open network health"><ArrowUpRight size={19} aria-hidden="true" /></Link>
             </div>
@@ -288,7 +288,7 @@ function HealthPanel({
   if (health.isPending && !health.data) return <LoadingState label="Preparing health measurements" />
   if (health.isError && !health.data) {
     if (isNotFoundError(health.error)) {
-      return <EmptyState title="No health snapshot" detail="Network health will appear after the first health assessment. Health checks currently run only at application startup." />
+      return <EmptyState title="No health snapshot" detail="Network health will appear after the first health assessment. Health checks run continuously while NetScope is running." />
     }
     return <ErrorState title="Health data unavailable" detail="The latest network assessment could not be retrieved." onRetry={onRetryHealth} />
   }

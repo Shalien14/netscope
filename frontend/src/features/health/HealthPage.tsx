@@ -69,7 +69,7 @@ export function HealthPage({ freshness }: { freshness?: SnapshotFreshnessOptions
         <Panel title="Connectivity overview" eyebrow="LATEST SNAPSHOT">
           <EmptyState
             title="No health snapshot available"
-            detail="NetScope has not persisted a health assessment yet. Health checks run during startup, so a snapshot should appear after the next service start."
+            detail="NetScope has not persisted a health assessment yet. Health checks run continuously while the service is running, so a snapshot should appear after the next completed check."
           />
         </Panel>
       ) : (
@@ -87,8 +87,8 @@ export function HealthPage({ freshness }: { freshness?: SnapshotFreshnessOptions
           <p className="health-limitation-note">
             <Info size={14} aria-hidden="true" />
             <span>
-              NetScope currently runs health assessments during application startup only. This page shows the latest
-              persisted snapshot and its age; it does not indicate continuous health monitoring. Device presence is
+              NetScope checks network health continuously while the service is running (default every 10 seconds). This
+              page polls the latest persisted snapshot about every 5 seconds and shows its age. Device presence is
               monitored separately on the Devices page, about every 30 seconds.
             </span>
           </p>
@@ -406,7 +406,7 @@ function HealthHistorySection({
       ) : snapshotCount === 0 ? (
         <EmptyState
           title="No health history yet"
-          detail="Persisted snapshots appear after NetScope completes health assessments. Health checks currently run only during startup."
+          detail="Persisted snapshots appear after NetScope completes health assessments."
         />
       ) : noChartableData ? (
         <EmptyState

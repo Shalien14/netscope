@@ -32,7 +32,7 @@ Start NetScope from the repository root:
 mvn -pl netscope-discovery exec:java
 ```
 
-Startup performs the existing interface, gateway, ARP, and active subnet discovery. It then prints one Network Health snapshot and continues device monitoring at its configured interval. Press Ctrl+C to stop the application gracefully.
+Startup performs the existing interface, gateway, ARP, and active subnet discovery. It then runs and persists an initial Network Health snapshot, starts continuous health checks on a dedicated scheduler (default every 10 seconds), and continues device monitoring at its configured interval. Press Ctrl+C to stop the application gracefully.
 
 ### Database location
 
@@ -66,7 +66,7 @@ mvn -pl netscope-api spring-boot:run \
 
 ## Network Health Intelligence
 
-Feature 08 performs a one-shot health check during application startup. `NetworkHealthService` runs gateway, external reachability, and DNS probes independently. `NetworkHealthAssessor` combines those results with the network quality assessment into an explainable overall status. The complete report is appended to SQLite at `data/netscope.db`; every run creates a new historical record.
+Feature 08 performs an initial health check during application startup and continues checking network health on a dedicated scheduler (default interval: 10 seconds, configurable with `netscope.health.interval-seconds`). `NetworkHealthService` runs gateway, external reachability, and DNS probes independently. `NetworkHealthAssessor` combines those results with the network quality assessment into an explainable overall status. Each complete report is appended to SQLite at `data/netscope.db`; every run creates a new historical record. `NetworkHealthScheduler` uses one single-thread executor with `scheduleWithFixedDelay`, waits one full interval before its first recurring cycle, prevents overlapping assessments, keeps scheduling after assessment or persistence failures, and publishes the latest successful snapshot thread-safely for Sentinel. The runtime keeps one `InetDnsHealthProbe` alive across startup and recurring checks and closes it during runtime shutdown or partial-startup cleanup.
 
 ### Combined assessment
 
@@ -92,7 +92,7 @@ var recent = history.findRecent(20);
 var interval = history.findBetween(startInclusive, endExclusive, 100);
 ```
 
-The application saves one snapshot after its existing initial discovery and health probes, prints the overall assessment and reasons, then continues its existing device monitoring lifecycle. It does not add a health scheduler.
+The application saves one snapshot after its existing initial discovery and health probes, prints the overall assessment and reasons, then starts the dedicated recurring health scheduler and continues its existing device monitoring lifecycle. If initial persistence fails, the in-memory assessment is still retained and later cycles continue attempting persistence. Recurring health scheduling starts only after startup wiring succeeds, and shutdown stops health scheduling before closing the DNS probe while preserving the existing traffic collector, device monitoring, and event hub shutdown order.
 
 Console report fields include actual measured gateway, internet, DNS, packet-loss, and quality values, followed by the assessment conditions and the stored snapshot ID. Unavailable values are printed as `unavailable`; no sample values are synthesized.
 
@@ -142,6 +142,7 @@ Use Java system properties to adjust settings without editing source:
 | `netscope.health.dns.queries-per-hostname` | `2` | 1–5 |
 | `netscope.health.packet-loss.probes` | `5` | 1–10 per target |
 | `netscope.health.packet-loss.timeout-ms` | `1000` | 1–10000 ms |
+| `netscope.health.interval-seconds` | `10` | 1–86400 seconds between recurring assessments |
 | `netscope.health.quality.latency-good-max-ms` | `50` | positive, below elevated maximum |
 | `netscope.health.quality.latency-elevated-max-ms` | `150` | above good maximum |
 | `netscope.health.quality.packet-loss-good-max-percent` | `1` | 0 or greater, below degraded maximum |
@@ -158,10 +159,11 @@ mvn -Dnetscope.health.gateway.timeout-ms=750 \
     -Dnetscope.health.dns.hostnames=example.com,iana.org \
     -Dnetscope.health.dns.queries-per-hostname=2 \
     -Dnetscope.health.packet-loss.probes=5 \
+    -Dnetscope.health.interval-seconds=10 \
     -pl netscope-discovery exec:java
 ```
 
-The health check runs once during startup; it does not add another scheduler or alter the existing 30-second device-monitoring interval.
+Health checks run continuously on their own dedicated scheduler (default every 10 seconds). They do not share the device-monitoring scheduler or the traffic collector executor, and this does not alter the existing 30-second device-monitoring interval or 2-second traffic-collection interval. Invalid or non-positive interval values are rejected at startup. Each cycle updates the latest health snapshot for Sentinel and attempts to persist a new history record; failures are logged without stopping future cycles.
 
 ## Sentinel Diagnostic Engine and History
 
@@ -199,7 +201,7 @@ var report = sentinel.analyze(healthSnapshot, networkMonitoringService.getMonito
 
 ### Sentinel limitations
 
-NetScope runs Sentinel once after the first completed monitoring cycle, when device statuses have timestamps. It then runs Sentinel at most once after any later completed monitoring cycle in which at least one device actually changed status (for example `ONLINE → SUSPECTED_OFFLINE` or `SUSPECTED_OFFLINE → OFFLINE`); unchanged cycles never run Sentinel, and a cycle with several transitions still runs it only once. Both the initial health snapshot and `NetworkMonitoringService.getMonitoringSnapshot()` are supplied to each run. This uses the existing monitoring scheduler thread (`netscope-monitoring`), so diagnostics cannot overlap and no second scheduler is introduced. The initial startup health snapshot keeps its original measurement time; its evidence is subject to the same freshness rules as before, so once it is older than the configured maximum evidence age it is reported only in the informational freshness finding and never drives a current-failure diagnosis. Device monitoring evidence remains current because it is re-evaluated every cycle. A Sentinel analysis or persistence failure is logged and does not stop device monitoring. Device status remains in memory and is reevaluated after restart.
+NetScope runs Sentinel once after the first completed monitoring cycle, when device statuses have timestamps. It then runs Sentinel at most once after any later completed monitoring cycle in which at least one device actually changed status (for example `ONLINE → SUSPECTED_OFFLINE` or `SUSPECTED_OFFLINE → OFFLINE`); unchanged cycles never run Sentinel, and a cycle with several transitions still runs it only once. Each run reads the latest successful health snapshot from a thread-safe supplier together with `NetworkMonitoringService.getMonitoringSnapshot()`; the startup snapshot is used until the first recurring health assessment succeeds. Health checks do not trigger Sentinel runs. Sentinel uses the existing monitoring scheduler thread (`netscope-monitoring`), so diagnostics cannot overlap and no second diagnostic scheduler is introduced. Health evidence retains its original measurement time and is subject to the same freshness rules as before, so once a snapshot is older than the configured maximum evidence age it is reported only in the informational freshness finding and never drives a current-failure diagnosis. Device monitoring evidence remains current because it is re-evaluated every cycle. A Sentinel analysis or persistence failure is logged and does not stop device monitoring. Device status remains in memory and is reevaluated after restart.
 
 Each completed Sentinel run is first persisted to diagnostic history. Only after successful persistence does NetScope publish a `sentinel.report.published` event carrying the persisted report ID and finding count, so consumers can fetch the report by ID. Execution or persistence failures publish no event. `diagnosticObserver` still receives only the first completed Sentinel result.
 
@@ -362,7 +364,7 @@ Behavior:
 - **Security limitation (remote mode):** when `netscope.api.remote-access-enabled=true`, `/api/v1/events` is deliberately disabled. Native `EventSource` cannot send an `Authorization` header, so unauthenticated remote requests receive `401` and authenticated remote requests receive an explicit `403` JSON response (`EVENT_STREAM_UNAVAILABLE`); no authentication is weakened to make SSE work remotely. Remote deployments should use REST polling or a same-origin authenticated gateway/proxy, not this endpoint directly.
 - **CORS:** cross-origin preflights allow `GET`/`OPTIONS` and the `Accept`, `Authorization`, `Content-Type`, `Cache-Control`, and `Last-Event-ID` request headers for configured origins.
 - **Proxies and buffering:** the SSE response sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`. Reverse proxies must not buffer the response: for nginx disable `proxy_buffering` (and avoid gzip buffering for `text/event-stream`), for similar proxies disable response buffering/compression for this path, and make sure the proxy forwards the `Last-Event-ID` request header and does not impose a short read timeout. The bundled Vite dev proxy forwards `/api` to `http://127.0.0.1:8080` and streams this event-stream response without buffering or configuration changes; do not add compression middleware in front of `/api/v1/events`.
-- **Dashboard client:** the React dashboard consumes this stream with one shared native `EventSource`, coalesces event-driven query invalidations in a short bounded window, refetches authoritative REST data on reconnect/resync, and uses native reconnection rather than manual retry loops. The topbar live indicator is separate from API connectivity; in remote mode it shows Disconnected and REST polling remains the fallback. See `frontend/README.md` for details and limitations (health assessments remain startup-only and are not pushed as events).
+- **Dashboard client:** the React dashboard consumes this stream with one shared native `EventSource`, coalesces event-driven query invalidations in a short bounded window, refetches authoritative REST data on reconnect/resync, and uses native reconnection rather than manual retry loops. The topbar live indicator is separate from API connectivity; in remote mode it shows Disconnected and REST polling remains the fallback. Health snapshots are not pushed as events; the dashboard polls `/api/v1/health` every 5 seconds (with a 2-second stale time) while retaining its existing query key and retry policy. See `frontend/README.md` for details and limitations.
 
 The initial discovery, active scan, health assessment, and first monitoring cycle complete as the runtime starts, before HTTP requests are served. Device monitoring remains on its existing 30-second schedule. The default listener is localhost-only and has no login prompt. CORS is disabled unless exact origins are configured; wildcard origins are rejected. CORS allows only GET and OPTIONS and the Accept, Authorization, Content-Type, Cache-Control, and Last-Event-ID headers.
 
@@ -405,7 +407,7 @@ For a React development server, set `NETSCOPE_API_CORS_ALLOWED_ORIGINS=http://lo
 
 ### Measurement limitations
 
-Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run once at startup; there is no separate health scheduler. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
+Java `InetAddress.isReachable()` is platform-dependent and is not guaranteed to use ICMP exclusively. Packet loss therefore describes failed Java reachability checks, not guaranteed wire-level ICMP loss. A failed check can reflect host policy, local permissions, routing, or timeout behavior as well as an actual outage. Internet target checks measure reachability to configured IP addresses; DNS is measured separately and neither check proves application-level service health. DNS timings may include operating-system resolver caching. Health checks run continuously on a dedicated scheduler (default every 10 seconds) and each run appends a snapshot; stale snapshots can still occur if checks or persistence fail or the service is paused. The overall status is explainable heuristic classification, not a numeric score or a guarantee of application-level availability.
 
 ## React dashboard
 
@@ -414,14 +416,14 @@ Feature 11 adds a standalone React and TypeScript Vite app under `frontend/` in 
 Batch 2 replaces the feature placeholders with real pages:
 
 - **Devices (`/devices`)** — inventory from `GET /api/v1/devices` with status summaries derived only from returned monitoring statuses, search by hostname/IP/MAC/UUID, status and discovery-source filters, sortable columns, and an accessible expanded detail panel. No device-detail endpoint exists, so none is faked.
-- **Network health (`/health`)** — latest persisted health snapshot with connectivity overview, quality classification, measurement cards, gateway/external/DNS details, snapshot age/staleness, and the startup-only assessment limitation. Recharts latency and packet-loss history charts use persisted snapshots only.
+- **Network health (`/health`)** — latest persisted health snapshot with connectivity overview, quality classification, measurement cards, gateway/external/DNS details, snapshot age/staleness, and continuous-assessment context. The page polls the latest snapshot every 5 seconds while retaining its retry policy. Recharts latency and packet-loss history charts use persisted snapshots only.
 - **Sentinel (`/sentinel` and `/sentinel/:reportId`)** — latest diagnostic report, finding counts by severity, finding explanations/actions/evidence, recent reports, and a detail route backed by `GET /api/v1/diagnostics/{id}`. Empty findings, missing reports, invalid IDs, and missing evidence have distinct states.
 - **History (`/history`)** — combined persisted health and diagnostic history, newest first, with client-side All/Health/Diagnostic tabs, finding counts, highest severity, and links to Sentinel report detail. This does not imply server-side date filtering or pagination, which the API does not provide.
 - **Routing** — real 404 page for unknown routes, dynamic page titles, correct sidebar active states (including Sentinel detail), and working back/forward navigation.
 
 Batch 3 builds on those pages:
 
-- **Live snapshot freshness** — the health page and overview update snapshot age on a client-side timer without refetching `/health`; snapshots older than a centralized 5-minute threshold show a stale warning that distinguishes health snapshot freshness from the backend's separate ~30-second device monitoring schedule. The recorded snapshot timestamp is always shown.
+- **Live snapshot freshness** — the dashboard polls the latest `/health` snapshot every 5 seconds (with a 2-second stale time) while the health page and overview also update snapshot age on a client-side timer; snapshots older than a centralized 5-minute threshold show a stale warning that distinguishes health snapshot freshness from the backend's separate ~30-second device monitoring schedule. The recorded snapshot timestamp is always shown.
 - **History limit and URL state** — a 10/20/50/100 (default 20) records-per-endpoint selector sends `limit` to the API and is included in query keys. `limit` and `tab` are synchronized to URL query parameters, so views are shareable and browser back/forward works; tab switches do not duplicate requests, and the UI states when fewer records exist than the selected limit. No fake server-side date filtering or pagination is implied.
 - **Accessible chart alternatives** — Recharts charts (still lazy-loaded) expose accessible names/descriptions and line-style distinctions, and are backed by eager latency/packet-loss data tables showing oldest→newest timestamps, actual measurements, and `Not measured` for missing values.
 - **Mobile drawer accessibility** — at ≤ 960px the navigation drawer is a modal dialog with focus moved in, Tab trapping, Escape/close/scrim/navigation-link/route-change closing, focus return to the trigger, background `inert`/`aria-hidden`, scroll lock, and proper trigger state attributes. Desktop sidebar behavior is unchanged, and a skip-to-content link was added.
@@ -433,12 +435,12 @@ Feature 12 Batch 3 connects the dashboard to the live stream:
 
 - **Shared SSE client** — `NetScopeEventsProvider` under `QueryClientProvider` owns exactly one native `EventSource` per mounted app for `${apiBaseUrl}/events`, registers listeners once, cleans up on unmount, and is StrictMode-safe. It listens for `device.status.changed`, `sentinel.report.published`, and `resync.required` and validates the versioned JSON envelope (`version: 1`); malformed frames, unknown event types, mismatched envelopes, and unsupported versions are ignored without closing the stream.
 - **Targeted query updates** — device events invalidate device queries; Sentinel events invalidate latest diagnostics and all diagnostic history limits without invalidating immutable report detail; `resync.required` invalidates all cached queries and refetches active authoritative REST resources. Every successful open/reconnect invalidates the event-driven queries to recover missed changes, and bursts are coalesced in a short bounded 150 ms window. Existing REST polling remains the fallback.
-- **Status and recovery** — a compact accessible topbar chip shows Connecting/Connected/Reconnecting/Disconnected for the live transport, separate from API connectivity and without implying health assessments are continuous (health remains startup-only). Native `EventSource` reconnection is used without manual retry loops; remote mode intentionally disables the endpoint (`401`/`403`), so remote deployments keep REST polling and show Disconnected rather than bypassing authentication.
+- **Status and recovery** — a compact accessible topbar chip shows Connecting/Connected/Reconnecting/Disconnected for the live transport, separate from API connectivity and from the health polling cadence. Native `EventSource` reconnection is used without manual retry loops; remote mode intentionally disables the endpoint (`401`/`403`), so remote deployments keep REST polling and show Disconnected rather than bypassing authentication.
 - **Verification** — Vitest covers the shared connection, listener cleanup, StrictMode, event-to-query invalidation, detail protection, reconnect/resync, malformed/unknown/version handling, coalescing, active refetch, and status UI with a controllable `EventSource` mock. Playwright covers no-reload device and Sentinel updates, connection loss/reconnection recovery, resync, coalescing, console errors, overflow, and axe checks across all three viewports. The mocked browser suite uses an in-browser `EventSource` mock; live SSE behavior is additionally verified against the real local backend with a disposable database.
 
 Shared frontend infrastructure centralizes typed API access, parameterized query keys, normalized history limits, query factories, retry behavior (no retries for 404/other 4xx responses), diagnostic detail caching, timestamp/age formatting and freshness scheduling, event parsing/coalescing, and reusable search, filter, badge, confidence, evidence, detail-panel, measurement, and query-state components. Existing overview behavior is preserved.
 
-The dashboard reflects backend limitations honestly: health checks run once at startup only, device monitoring runs on the existing ~30-second schedule, Sentinel runs once after the first monitoring cycle, and history endpoints are limited to newest-first results with `limit` 1–100 (no date filters or arbitrary pagination).
+The dashboard reflects backend behavior honestly: network health is checked continuously on the backend (default every 10 seconds) and the health page polls the latest snapshot about every 5 seconds, device monitoring runs on the existing ~30-second schedule, Sentinel runs after the first monitoring cycle and on device status transitions, and history endpoints are limited to newest-first results with `limit` 1–100 (no date filters or arbitrary pagination).
 
 Start the API and dashboard in separate terminals:
 

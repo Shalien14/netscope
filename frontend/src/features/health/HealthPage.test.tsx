@@ -70,7 +70,7 @@ describe('HealthPage', () => {
     expect(screen.getByText('One configured external target did not respond.')).toBeInTheDocument()
     expect(screen.getByText('Internet reachability')).toBeInTheDocument()
     expect(screen.getByText('2m old')).toBeInTheDocument()
-    expect(screen.getByText(/runs health assessments during application startup only/i)).toBeInTheDocument()
+    expect(screen.getByText(/checks network health continuously/i)).toBeInTheDocument()
     expect(screen.getByText('Gateway latency')).toBeInTheDocument()
     expect(screen.getByText('External latency')).toBeInTheDocument()
     expect(screen.getByText('DNS resolution latency')).toBeInTheDocument()
@@ -244,20 +244,23 @@ describe('HealthPage', () => {
     expect(screen.getByRole('heading', { name: 'External connectivity is impaired.' })).toBeInTheDocument()
   })
 
-  it('clearly indicates a stale health snapshot and the startup-only assessment limitation', () => {
+  it('clearly indicates a stale health snapshot and continuous assessment guidance', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T10:40:00Z'))
     renderHealth(makeHealth())
 
     expect(screen.getByText('18m old')).toBeInTheDocument()
     expect(screen.getByText('Stale')).toBeInTheDocument()
     expect(screen.getByText(/more than 5 minutes old/i)).toBeInTheDocument()
-    expect(screen.getByText(/newer health data may not exist until the service restarts/i)).toBeInTheDocument()
+    expect(screen.getByText(/NetScope checks health continuously/i)).toBeInTheDocument()
     expect(screen.getByText(/Device presence is monitored separately about every 30 seconds/i)).toBeInTheDocument()
   })
 
-  it('updates snapshot age and staleness without refetching the health API, and cleans up on unmount', () => {
+  it('updates snapshot age and staleness on a client timer, and cleans up polling on unmount', () => {
     vi.useFakeTimers()
-    const fetchMock = vi.fn()
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(makeHealth()), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
     vi.stubGlobal('fetch', fetchMock)
     let clockNow = NOW
     const clock = () => clockNow
@@ -292,16 +295,17 @@ describe('HealthPage', () => {
     })
     expect(screen.getByText('Stale')).toBeInTheDocument()
     expect(screen.getByText(/more than 5 minutes old/i)).toBeInTheDocument()
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalled()
 
     unmount()
+    const callsAtUnmount = fetchMock.mock.calls.length
     expect(vi.getTimerCount()).toBe(0)
-    // No request is issued after the final tick either.
+    // No request is issued after unmount.
     clockNow = Date.parse('2026-12-01T10:50:00Z')
     act(() => {
       vi.advanceTimersByTime(30 * 60_000)
     })
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(callsAtUnmount)
   })
 
   it('supports a configurable staleness threshold and reports it in the warning', () => {

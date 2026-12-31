@@ -29,6 +29,7 @@ import type {
 } from '../../types/api'
 
 const FRESH_FOR = 20_000
+const HEALTH_FRESH_FOR = 2_000
 export const DEFAULT_HISTORY_LIMIT = 20
 export const MIN_HISTORY_LIMIT = 1
 export const MAX_HISTORY_LIMIT = 100
@@ -139,7 +140,8 @@ export const devicesQuery = () => queryOptions({
 export const healthQuery = () => queryOptions({
   queryKey: queryKeys.health,
   queryFn: ({ signal }) => apiGet<HealthResponse>('health', { signal }),
-  staleTime: FRESH_FOR,
+  staleTime: HEALTH_FRESH_FOR,
+  refetchInterval: 5_000,
   retry: retryQuery,
 })
 

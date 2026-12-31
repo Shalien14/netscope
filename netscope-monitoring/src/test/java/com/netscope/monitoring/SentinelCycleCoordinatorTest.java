@@ -266,6 +266,69 @@ class SentinelCycleCoordinatorTest {
     }
 
     @Test
+    void transitionCycleUsesLatestHealthSnapshotFromSupplier() {
+        RecordingRepository repository = new RecordingRepository(5L, 6L);
+        AtomicInteger supplierCalls = new AtomicInteger();
+        NetworkHealthSnapshot healthy = healthyAt(AT.minus(Duration.ofMinutes(1)));
+        NetworkHealthSnapshot newerUnavailable =
+                healthAt(AT, HealthStatus.UNAVAILABLE);
+        NetworkHealthSnapshot[] current = {healthy};
+        SentinelCycleCoordinator coordinator = coordinatorWithSupplier(
+                repository, () -> {
+                    supplierCalls.incrementAndGet();
+                    return current[0];
+                }, () -> List.of(device(AT)), event -> { }, ignored -> { });
+
+        coordinator.onCycleCompleted(new MonitoringCycleOutcome(1, 1, 0));
+        coordinator.onCycleCompleted(new MonitoringCycleOutcome(2, 1, 0));
+        assertEquals(1, supplierCalls.get(),
+                "unchanged cycles must not request health evidence or run Sentinel");
+
+        current[0] = newerUnavailable;
+        coordinator.onCycleCompleted(new MonitoringCycleOutcome(3, 1, 1));
+
+        assertEquals(2, supplierCalls.get());
+        assertEquals(2, repository.saveAttempts);
+        assertFalse(repository.savedReports.getFirst().findings().stream()
+                .anyMatch(finding -> finding.id().equals("SNTL-GATEWAY-UNAVAILABLE")));
+        DiagnosticFinding gatewayFinding = repository.savedReports.get(1).findings().stream()
+                .filter(finding -> finding.id().equals("SNTL-GATEWAY-UNAVAILABLE"))
+                .findFirst().orElseThrow();
+        assertTrue(gatewayFinding.supportingEvidence().stream().anyMatch(evidence ->
+                evidence.source().equals("Network health snapshot")
+                        && evidence.observedAt().equals(Optional.of(AT))));
+    }
+
+    @Test
+    void latestStaleHealthSnapshotStillObservesExistingFreshnessRules() {
+        RecordingRepository repository = new RecordingRepository(5L, 6L);
+        NetworkHealthSnapshot fresh = healthyAt(AT.minus(Duration.ofMinutes(1)));
+        NetworkHealthSnapshot staleUnavailable =
+                healthAt(AT.minus(Duration.ofMinutes(10)), HealthStatus.UNAVAILABLE);
+        NetworkHealthSnapshot[] current = {fresh};
+        SentinelCycleCoordinator coordinator = coordinatorWithSupplier(
+                repository, () -> current[0], () -> List.of(device(AT)),
+                event -> { }, ignored -> { });
+
+        coordinator.onCycleCompleted(new MonitoringCycleOutcome(1, 1, 0));
+        current[0] = staleUnavailable;
+        coordinator.onCycleCompleted(new MonitoringCycleOutcome(2, 1, 1));
+
+        assertEquals(2, repository.saveAttempts);
+        DiagnosticReport second = repository.savedReports.get(1);
+        assertFalse(second.findings().stream()
+                .anyMatch(finding -> finding.id().equals("SNTL-GATEWAY-UNAVAILABLE")));
+        DiagnosticFinding freshness = second.findings().stream()
+                .filter(finding -> finding.id().equals("SNTL-EVIDENCE-FRESHNESS"))
+                .findFirst().orElseThrow();
+        assertTrue(freshness.supportingEvidence().stream().anyMatch(evidence ->
+                evidence.source().equals("Network health snapshot")
+                        && evidence.observedAt().equals(
+                                Optional.of(AT.minus(Duration.ofMinutes(10))))
+                        && evidence.observation().contains("age=PT10M")));
+    }
+
+    @Test
     void runsSynchronouslyOnCallerThreadWithoutCreatingAScheduler() {
         RecordingRepository repository = new RecordingRepository(9L);
         String callerThread = Thread.currentThread().getName();
@@ -307,6 +370,19 @@ class SentinelCycleCoordinatorTest {
         SentinelDiagnosticRunner runner = new SentinelDiagnosticRunner(engine, repository);
         return new SentinelCycleCoordinator(
                 runner, startupHealthSnapshot, snapshots, publisher, observer);
+    }
+
+    private static SentinelCycleCoordinator coordinatorWithSupplier(
+            RecordingRepository repository,
+            Supplier<NetworkHealthSnapshot> healthSnapshotSupplier,
+            Supplier<List<DeviceMonitoringSnapshot>> snapshots,
+            NetScopeEventPublisher publisher,
+            java.util.function.Consumer<SentinelExecutionResult> observer) {
+        SentinelDiagnosticEngine engine = new SentinelDiagnosticEngine(
+                Clock.fixed(AT, ZoneOffset.UTC), new SentinelConfiguration(MAX_EVIDENCE_AGE));
+        SentinelDiagnosticRunner runner = new SentinelDiagnosticRunner(engine, repository);
+        return new SentinelCycleCoordinator(
+                runner, healthSnapshotSupplier, snapshots, publisher, observer);
     }
 
     private static NetworkHealthSnapshot healthyAt(Instant measuredAt) {

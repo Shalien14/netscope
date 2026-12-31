@@ -43,10 +43,10 @@ export function SnapshotFreshness({
       <div role="status" aria-live="polite">
         {stale && (
           <p className="staleness-note">
-            This health snapshot is more than {threshold} old (stale threshold: {threshold}). Because NetScope
-            assesses health only at startup, newer health data may not exist until the service restarts. Device
-            presence is monitored separately about every {monitoringSeconds} seconds; this warning applies only to
-            the health snapshot.
+            This health snapshot is more than {threshold} old (stale threshold: {threshold}). NetScope checks health
+            continuously (default every 10 seconds), so this may mean recent checks or persistence are failing or
+            the service is paused. Device presence is monitored separately about every {monitoringSeconds} seconds;
+            this warning applies only to the health snapshot.
           </p>
         )}
       </div>

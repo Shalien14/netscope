@@ -22,9 +22,8 @@ import com.netscope.monitoring.MonitoringConfiguration;
 import com.netscope.monitoring.NetworkHealthConfiguration;
 import com.netscope.monitoring.NetworkHealthHistoryRepository;
 import com.netscope.monitoring.NetworkHealthReport;
-import com.netscope.monitoring.NetworkHealthService;
+import com.netscope.monitoring.NetworkHealthScheduler;
 import com.netscope.monitoring.NetworkMonitoringService;
-import com.netscope.monitoring.NetworkQualityAnalyzer;
 import com.netscope.monitoring.SentinelCycleCoordinator;
 import com.netscope.monitoring.SentinelDiagnosticEngine;
 import com.netscope.monitoring.SentinelDiagnosticRunner;
@@ -50,6 +49,7 @@ import com.netscope.traffic.TrafficReconciliationService;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -130,114 +130,147 @@ public final class NetScopeRuntimeFactory {
             }
         }
 
-        NetworkHealthConfiguration healthConfiguration =
-                NetworkHealthConfiguration.fromSystemProperties();
-        NetworkHealthReport healthReport;
-        try (InetDnsHealthProbe dnsProbe = new InetDnsHealthProbe(healthConfiguration)) {
-            NetworkHealthService healthService = new NetworkHealthService(
-                    new InetLocalNetworkHealthProbe(new SystemGatewayResolver(), healthConfiguration),
-                    new InetInternetHealthProbe(healthConfiguration), dnsProbe,
-                    new NetworkQualityAnalyzer(healthConfiguration.qualityThresholds()));
-            healthReport = healthService.checkHealthReport();
-        }
-        Long persistedHealthId = null;
-        try {
-            persistedHealthId = healthHistory.save(healthReport.snapshot(), healthReport.assessment());
-        } catch (RuntimeException exception) {
-            LOGGER.log(Level.WARNING, "Network health snapshot persistence failed", exception);
-        }
-
-        SentinelRuntimeConfiguration sentinelConfiguration =
-                SentinelRuntimeConfiguration.fromSystemProperties();
-        Optional<StoredDiagnosticReport> previousDiagnostic = Optional.empty();
-        if (sentinelConfiguration.enabled()) {
-            try {
-                previousDiagnostic = diagnosticHistory.findLatest();
-            } catch (RuntimeException exception) {
-                LOGGER.log(Level.WARNING, "Previous Sentinel report could not be loaded", exception);
-            }
-        }
-
-        SqliteTrafficRepository trafficRepository = new SqliteTrafficRepository(databaseInitializer);
-        CollectorConfiguration collectorConfiguration = CollectorConfiguration.fromSystemProperties();
-        TrafficAccountingConfiguration trafficAccountingConfiguration =
-                collectorConfiguration.accountingConfiguration();
-        TrafficBindingService trafficBindingService = new TrafficBindingService(trafficRepository);
-        TrafficQueryService trafficQueryService = new TrafficQueryService(
-                trafficRepository, trafficAccountingConfiguration, Clock.systemUTC());
-        SqliteTrafficMeasurementDomainRepository domainRepository =
-                new SqliteTrafficMeasurementDomainRepository(databaseInitializer);
-        String configuredDomains = System.getProperty(TrafficDomainConfiguration.DOMAINS_PROPERTY);
-        if (configuredDomains != null) domainRepository.replaceAll(TrafficDomainConfiguration.fromSystemProperties());
-        TrafficAccountingService trafficAccountingService = new TrafficAccountingService(
-                trafficRepository, trafficAccountingConfiguration, Clock.systemUTC(), domainRepository);
-        TrafficCoverageService trafficCoverageService = new TrafficCoverageService(trafficRepository,
-                domainRepository, collectorConfiguration.staleAfter(),
-                TrafficDomainConfiguration.expectedSegments(), Clock.systemUTC());
-        TrafficAuditService trafficAuditService = new TrafficAuditService(trafficRepository, trafficRepository);
-        TrafficReconciliationService trafficReconciliationService = new TrafficReconciliationService(
-                trafficRepository, domainRepository);
+        NetworkHealthRuntime healthRuntime = null;
         TrafficCollectorRuntime trafficCollector = null;
-        if (collectorConfiguration.enabled()) {
-            try {
-                Instant bindingSessionStart = Instant.now();
-                trafficBindingService.beginSession(bindingSessionStart);
-                List<TrafficDeviceIdentity> identities = deviceRegistry.getAllDevices().stream()
-                        .map(device -> new TrafficDeviceIdentity(
-                                device.id(), device.macAddress(), device.ipAddresses()))
-                        .toList();
-                trafficBindingService.registerDiscoveredDevices(identities, bindingSessionStart);
-                for (NftablesCounterBinding binding : collectorConfiguration.nftablesBindings()) {
-                    if (binding.deviceId() != null) {
-                        trafficBindingService.registerStaticBinding(
-                                binding.deviceId(), binding.ipAddress(), binding.macAddress(),
-                                "nftables-config:" + binding.counterName(), bindingSessionStart);
+        NetworkMonitoringService monitoringService = null;
+        InProcessNetScopeEventHub eventHub = null;
+        try {
+            NetworkHealthConfiguration healthConfiguration =
+                    NetworkHealthConfiguration.fromSystemProperties();
+            Duration healthInterval = NetworkHealthScheduler.intervalFromSystemProperties();
+            healthRuntime = NetworkHealthRuntime.initialize(
+                    healthConfiguration, healthInterval, healthHistory);
+            NetworkHealthReport healthReport = healthRuntime.initialReport();
+            OptionalLong persistedHealthId = healthRuntime.initialSnapshotId();
+
+            SentinelRuntimeConfiguration sentinelConfiguration =
+                    SentinelRuntimeConfiguration.fromSystemProperties();
+            Optional<StoredDiagnosticReport> previousDiagnostic = Optional.empty();
+            if (sentinelConfiguration.enabled()) {
+                try {
+                    previousDiagnostic = diagnosticHistory.findLatest();
+                } catch (RuntimeException exception) {
+                    LOGGER.log(Level.WARNING, "Previous Sentinel report could not be loaded", exception);
+                }
+            }
+
+            SqliteTrafficRepository trafficRepository =
+                    new SqliteTrafficRepository(databaseInitializer);
+            CollectorConfiguration collectorConfiguration =
+                    CollectorConfiguration.fromSystemProperties();
+            TrafficAccountingConfiguration trafficAccountingConfiguration =
+                    collectorConfiguration.accountingConfiguration();
+            TrafficBindingService trafficBindingService = new TrafficBindingService(trafficRepository);
+            TrafficQueryService trafficQueryService = new TrafficQueryService(
+                    trafficRepository, trafficAccountingConfiguration, Clock.systemUTC());
+            SqliteTrafficMeasurementDomainRepository domainRepository =
+                    new SqliteTrafficMeasurementDomainRepository(databaseInitializer);
+            String configuredDomains = System.getProperty(TrafficDomainConfiguration.DOMAINS_PROPERTY);
+            if (configuredDomains != null) {
+                domainRepository.replaceAll(TrafficDomainConfiguration.fromSystemProperties());
+            }
+            TrafficAccountingService trafficAccountingService = new TrafficAccountingService(
+                    trafficRepository, trafficAccountingConfiguration, Clock.systemUTC(), domainRepository);
+            TrafficCoverageService trafficCoverageService = new TrafficCoverageService(trafficRepository,
+                    domainRepository, collectorConfiguration.staleAfter(),
+                    TrafficDomainConfiguration.expectedSegments(), Clock.systemUTC());
+            TrafficAuditService trafficAuditService =
+                    new TrafficAuditService(trafficRepository, trafficRepository);
+            TrafficReconciliationService trafficReconciliationService = new TrafficReconciliationService(
+                    trafficRepository, domainRepository);
+            if (collectorConfiguration.enabled()) {
+                try {
+                    Instant bindingSessionStart = Instant.now();
+                    trafficBindingService.beginSession(bindingSessionStart);
+                    List<TrafficDeviceIdentity> identities = deviceRegistry.getAllDevices().stream()
+                            .map(device -> new TrafficDeviceIdentity(
+                                    device.id(), device.macAddress(), device.ipAddresses()))
+                            .toList();
+                    trafficBindingService.registerDiscoveredDevices(identities, bindingSessionStart);
+                    for (NftablesCounterBinding binding : collectorConfiguration.nftablesBindings()) {
+                        if (binding.deviceId() != null) {
+                            trafficBindingService.registerStaticBinding(
+                                    binding.deviceId(), binding.ipAddress(), binding.macAddress(),
+                                    "nftables-config:" + binding.counterName(), bindingSessionStart);
+                        }
+                    }
+                    List<TrafficSourceAdapter> adapters =
+                            TrafficCollectorRuntime.platformAdapters(collectorConfiguration);
+                    trafficCollector = new TrafficCollectorRuntime(collectorConfiguration, adapters,
+                            new LocalInProcessBatchSink(trafficAccountingService));
+                    trafficCollector.start();
+                    LOGGER.info("Traffic collector started: interval="
+                            + collectorConfiguration.interval()
+                            + ", adapters=" + adapters.stream()
+                            .map(adapter -> adapter.source().sourceId()).toList());
+                } catch (RuntimeException exception) {
+                    LOGGER.log(Level.SEVERE, "Traffic collector could not be started; traffic accounting "
+                            + "will report sources as unavailable", exception);
+                    if (trafficCollector != null) {
+                        trafficCollector.closeQuietly();
+                        trafficCollector = null;
                     }
                 }
-                List<TrafficSourceAdapter> adapters =
-                        TrafficCollectorRuntime.platformAdapters(collectorConfiguration);
-                trafficCollector = new TrafficCollectorRuntime(collectorConfiguration, adapters,
-                        new LocalInProcessBatchSink(trafficAccountingService));
-                trafficCollector.start();
-                LOGGER.info("Traffic collector started: interval=" + collectorConfiguration.interval()
-                        + ", adapters=" + adapters.stream()
-                        .map(adapter -> adapter.source().sourceId()).toList());
-            } catch (RuntimeException exception) {
-                LOGGER.log(Level.SEVERE, "Traffic collector could not be started; traffic accounting "
-                        + "will report sources as unavailable", exception);
-                if (trafficCollector != null) {
-                    trafficCollector.closeQuietly();
-                    trafficCollector = null;
+            }
+
+            MonitoringConfiguration monitoringConfiguration =
+                    MonitoringConfiguration.fromSystemProperties();
+            eventHub = new InProcessNetScopeEventHub();
+            monitoringService = new NetworkMonitoringService(
+                    deviceRegistry, new InetDeviceProbe(), monitoringConfiguration, eventHub);
+            if (sentinelConfiguration.enabled()) {
+                SentinelDiagnosticRunner sentinelRunner = new SentinelDiagnosticRunner(
+                        new SentinelDiagnosticEngine(sentinelConfiguration.diagnosticConfiguration()),
+                        diagnosticHistory);
+                SentinelCycleCoordinator sentinelCoordinator = new SentinelCycleCoordinator(
+                        sentinelRunner, healthRuntime::latestSnapshot,
+                        monitoringService::getMonitoringSnapshot, eventHub, diagnosticObserver);
+                monitoringService.start(sentinelCoordinator::onCycleCompleted);
+            } else {
+                monitoringService.start();
+            }
+            healthRuntime.startMonitoring();
+
+            LOGGER.info("NetScope runtime started: devices="
+                    + deviceRegistry.getAllDevices().size()
+                    + ", healthSnapshotId="
+                    + (persistedHealthId.isEmpty() ? "not persisted" : persistedHealthId.getAsLong()));
+            return new RuntimeImpl(startedAt, interfaces, gateway, subnet, arpDevices, responsiveHosts,
+                    deviceRegistry, monitoringService, eventHub, healthRuntime,
+                    Optional.of(healthReport), persistedHealthId,
+                    healthHistory, diagnosticHistory, previousDiagnostic,
+                    sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds(),
+                    trafficQueryService, trafficCoverageService, trafficBindingService,
+                    trafficAccountingConfiguration, trafficCollector, trafficAuditService,
+                    trafficReconciliationService);
+        } catch (IOException | SQLException | RuntimeException | Error exception) {
+            try {
+                closeQuietly(trafficCollector, "traffic collector");
+            } finally {
+                try {
+                    closeQuietly(monitoringService, "device monitoring");
+                } finally {
+                    try {
+                        closeQuietly(healthRuntime, "network health runtime");
+                    } finally {
+                        closeQuietly(eventHub, "event hub");
+                    }
                 }
             }
+            throw exception;
         }
+    }
 
-        MonitoringConfiguration monitoringConfiguration = MonitoringConfiguration.fromSystemProperties();
-        InProcessNetScopeEventHub eventHub = new InProcessNetScopeEventHub();
-        NetworkMonitoringService monitoringService = new NetworkMonitoringService(
-                deviceRegistry, new InetDeviceProbe(), monitoringConfiguration, eventHub);
-        if (sentinelConfiguration.enabled()) {
-            SentinelDiagnosticRunner sentinelRunner = new SentinelDiagnosticRunner(
-                    new SentinelDiagnosticEngine(sentinelConfiguration.diagnosticConfiguration()),
-                    diagnosticHistory);
-            SentinelCycleCoordinator sentinelCoordinator = new SentinelCycleCoordinator(
-                    sentinelRunner, healthReport.snapshot(),
-                    monitoringService::getMonitoringSnapshot, eventHub, diagnosticObserver);
-            monitoringService.start(sentinelCoordinator::onCycleCompleted);
-        } else {
-            monitoringService.start();
+    private static void closeQuietly(AutoCloseable resource, String name) {
+        if (resource == null) {
+            return;
         }
-
-        LOGGER.info("NetScope runtime started: devices=" + deviceRegistry.getAllDevices().size()
-                + ", healthSnapshotId=" + (persistedHealthId == null ? "not persisted" : persistedHealthId));
-        return new RuntimeImpl(startedAt, interfaces, gateway, subnet, arpDevices, responsiveHosts,
-                deviceRegistry, monitoringService, eventHub, Optional.of(healthReport),
-                persistedHealthId == null ? OptionalLong.empty() : OptionalLong.of(persistedHealthId),
-                healthHistory, diagnosticHistory, previousDiagnostic,
-                sentinelConfiguration.enabled(), monitoringConfiguration.interval().toSeconds(),
-                trafficQueryService, trafficCoverageService, trafficBindingService,
-                trafficAccountingConfiguration, trafficCollector, trafficAuditService,
-                trafficReconciliationService);
+        try {
+            resource.close();
+        } catch (Exception exception) {
+            LOGGER.log(Level.WARNING, "Runtime startup cleanup failed while closing " + name,
+                    exception);
+        }
     }
 
     private record RuntimeImpl(
@@ -250,6 +283,7 @@ public final class NetScopeRuntimeFactory {
             DeviceRegistry deviceRegistry,
             NetworkMonitoringService monitoringService,
             InProcessNetScopeEventHub eventHub,
+            NetworkHealthRuntime healthRuntime,
             Optional<NetworkHealthReport> initialHealthReport,
             OptionalLong initialHealthSnapshotId,
             NetworkHealthHistoryRepository healthHistoryRepository,
@@ -296,7 +330,11 @@ public final class NetScopeRuntimeFactory {
                 try {
                     monitoringService.close();
                 } finally {
-                    eventHub.close();
+                    try {
+                        healthRuntime.close();
+                    } finally {
+                        eventHub.close();
+                    }
                 }
             }
         }

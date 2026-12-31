@@ -38,7 +38,7 @@ export function formatMetric(value: number | undefined, suffix: string, digits =
 
 /**
  * Central freshness threshold for persisted health snapshots. Health checks
- * only run at application startup, so a snapshot older than this is flagged
+ * run continuously on the backend, so a snapshot older than this is flagged
  * as stale rather than presented as a live measurement.
  */
 export const HEALTH_STALE_AFTER_MS = 5 * 60_000

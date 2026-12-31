@@ -185,7 +185,7 @@ test.describe('History limit selector and URL state', () => {
 })
 
 test.describe('Health snapshot freshness and accessible chart alternatives', () => {
-  test('updates snapshot age and stale warning on a timer without refetching health data', async ({ page }) => {
+  test('updates snapshot age and stale warning on a timer while health polling remains active', async ({ page }) => {
     const FIXED_NOW = Date.parse('2026-12-01T10:24:00Z')
     const data = buildApiData(FIXED_NOW)
     await page.clock.install({ time: FIXED_NOW })
@@ -211,14 +211,12 @@ test.describe('Health snapshot freshness and accessible chart alternatives', () 
     await page.clock.runFor(1_000)
     await expect(page.getByText('Stale', { exact: true })).toBeVisible()
     await expect(page.getByText(/more than 5 minutes old/i)).toBeVisible()
-    await expect(page.getByText(/newer health data may not exist until the service restarts/i)).toBeVisible()
+    await expect(page.getByText(/NetScope checks health continuously/i)).toBeVisible()
     await expect(page.getByText(/Device presence is monitored separately about every 30 seconds/i)).toBeVisible()
     await expect(page.getByText('5m old')).toBeVisible()
 
-    // Only the latest health snapshot and history were fetched once each; the age
-    // updates came purely from the client-side timer. (The lightweight system
-    // status poll may continue independently.)
-    expect(api.requests.filter((r) => r.name === 'health')).toHaveLength(1)
+    // Health is polled every 5 seconds, while history remains a one-time fetch.
+    expect(api.requests.filter((r) => r.name === 'health').length).toBeGreaterThan(1)
     expect(api.requests.filter((r) => r.name === 'healthHistory')).toHaveLength(1)
     await expectNoHorizontalOverflow(page, 'health page with stale warning')
   })
@@ -402,15 +400,16 @@ test.describe('Overview behaviour', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'Health data unavailable' })).toBeVisible()
     await expect(page.getByText('Health request failed').first()).toBeVisible()
     await expect(page.getByText('Not reported')).toHaveCount(0)
-    // The hero, metric cards, and health panel share one cached query: one request only.
-    await expect.poll(() => api.count('health')).toBe(2)
+    // The hero, metric cards, and health panel share one cached query; background polling may add requests.
+    await expect.poll(() => api.count('health')).toBeGreaterThanOrEqual(2)
+    const healthRequestsBeforeRetry = api.count('health')
     const retryButton = page.getByRole('button', { name: 'Retry health request' })
     await retryButton.click()
     await expect(page.getByRole('heading', { level: 2, name: 'External connectivity is impaired.' })).toBeVisible()
     await expect(page.getByText('27.5 ms').first()).toBeVisible()
     await expect(page.getByText('Health request failed')).toHaveCount(0)
     await expect(page.getByText('20.0%').first()).toBeVisible()
-    await expect.poll(() => api.count('health')).toBe(3)
+    await expect.poll(() => api.count('health')).toBeGreaterThan(healthRequestsBeforeRetry)
 
     // 404 means no snapshot persisted yet, not an API failure.
     // Unload first so background query timers cannot leak requests past the removed mock.

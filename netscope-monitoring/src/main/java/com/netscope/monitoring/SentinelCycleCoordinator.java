@@ -20,25 +20,47 @@ public final class SentinelCycleCoordinator {
             Logger.getLogger(SentinelCycleCoordinator.class.getName());
 
     private final SentinelDiagnosticRunner runner;
-    private final NetworkHealthSnapshot startupHealthSnapshot;
+    private final Supplier<NetworkHealthSnapshot> healthSnapshotSupplier;
     private final Supplier<List<DeviceMonitoringSnapshot>> monitoringSnapshotSupplier;
     private final NetScopeEventPublisher eventPublisher;
     private final Consumer<SentinelExecutionResult> firstResultObserver;
 
+    /** Retains the fixed-snapshot constructor for callers that have no live health source. */
     public SentinelCycleCoordinator(
             SentinelDiagnosticRunner runner,
             NetworkHealthSnapshot startupHealthSnapshot,
             Supplier<List<DeviceMonitoringSnapshot>> monitoringSnapshotSupplier,
             NetScopeEventPublisher eventPublisher,
             Consumer<SentinelExecutionResult> firstResultObserver) {
+        this(runner, fixedSupplier(startupHealthSnapshot),
+                monitoringSnapshotSupplier, eventPublisher, firstResultObserver);
+    }
+
+    /**
+     * Uses the supplied health snapshot on every Sentinel run so transition cycles observe the
+     * latest successful health assessment.
+     */
+    public SentinelCycleCoordinator(
+            SentinelDiagnosticRunner runner,
+            Supplier<NetworkHealthSnapshot> healthSnapshotSupplier,
+            Supplier<List<DeviceMonitoringSnapshot>> monitoringSnapshotSupplier,
+            NetScopeEventPublisher eventPublisher,
+            Consumer<SentinelExecutionResult> firstResultObserver) {
         this.runner = Objects.requireNonNull(runner, "runner");
-        this.startupHealthSnapshot = Objects.requireNonNull(
-                startupHealthSnapshot, "startupHealthSnapshot");
+        this.healthSnapshotSupplier = Objects.requireNonNull(
+                healthSnapshotSupplier, "healthSnapshotSupplier");
         this.monitoringSnapshotSupplier = Objects.requireNonNull(
                 monitoringSnapshotSupplier, "monitoringSnapshotSupplier");
         this.eventPublisher = Objects.requireNonNull(eventPublisher, "eventPublisher");
         this.firstResultObserver = Objects.requireNonNull(
                 firstResultObserver, "firstResultObserver");
+    }
+
+    private static Supplier<NetworkHealthSnapshot> fixedSupplier(
+            NetworkHealthSnapshot startupHealthSnapshot) {
+        NetworkHealthSnapshot snapshot = Objects.requireNonNull(
+                startupHealthSnapshot, "startupHealthSnapshot");
+        return () -> snapshot;
     }
 
     /**
@@ -54,7 +76,7 @@ public final class SentinelCycleCoordinator {
 
         SentinelExecutionResult result;
         try {
-            result = runner.run(startupHealthSnapshot, monitoringSnapshotSupplier.get());
+            result = runner.run(healthSnapshotSupplier.get(), monitoringSnapshotSupplier.get());
         } catch (RuntimeException exception) {
             LOGGER.log(Level.SEVERE,
                     "Sentinel diagnostic run failed; device monitoring will continue", exception);

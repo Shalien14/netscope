@@ -211,7 +211,8 @@ test.describe('live dashboard updates over SSE', () => {
     await expect.poll(() => api.count('devices')).toBe(2)
     await expect.poll(() => api.count('diagnostics')).toBe(2)
     await expect.poll(() => api.count('diagnosticHistory')).toBe(2)
-    expect(api.count('health')).toBe(1)
+    const healthRequestsBeforeResync = api.count('health')
+    expect(healthRequestsBeforeResync).toBeGreaterThanOrEqual(1)
     expect(api.count('healthHistory')).toBe(1)
 
     const newHealth = {
@@ -264,7 +265,7 @@ test.describe('live dashboard updates over SSE', () => {
     await expect(page.getByText('Resynced report summary.').first()).toBeVisible()
 
     await expect.poll(() => api.count('devices')).toBe(3)
-    await expect.poll(() => api.count('health')).toBe(2)
+    await expect.poll(() => api.count('health')).toBeGreaterThan(healthRequestsBeforeResync)
     await expect.poll(() => api.count('healthHistory')).toBe(2)
     await expect.poll(() => api.count('diagnostics')).toBe(3)
     await expect.poll(() => api.count('diagnosticHistory')).toBe(3)
