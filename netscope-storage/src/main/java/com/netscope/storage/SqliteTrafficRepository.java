@@ -194,7 +194,6 @@ public final class SqliteTrafficRepository
              PreparedStatement statement = connection.prepareStatement(sql)) {
             int index = setInstant(statement, 1, at);
             statement.setLong(index++, at.getEpochSecond());
-            statement.setInt(index++, at.getNano());
             statement.setLong(index++, at.getEpochSecond());
             statement.setInt(index, at.getNano());
             statement.executeUpdate();

@@ -1,7 +1,10 @@
 package com.netscope.storage;
 
 import com.netscope.traffic.AccountingCommit;
+import com.netscope.traffic.AttributionMethod;
 import com.netscope.traffic.CounterWidth;
+import com.netscope.traffic.TrafficAddressBinding;
+import com.netscope.traffic.TrafficBindingService;
 import com.netscope.traffic.MeasurementConfidence;
 import com.netscope.traffic.TrafficCounterCheckpoint;
 import com.netscope.traffic.TrafficCounterDirection;
@@ -36,6 +39,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SqliteTrafficRepositoryTest {
@@ -267,6 +271,37 @@ class SqliteTrafficRepositoryTest {
                 .orElseThrow().measurementCount());
         assertEquals(5L, buckets.stream().filter(bucket -> bucket.unattributed()).findFirst()
                 .orElseThrow().uploadBytes());
+    }
+
+    @Test
+    void beginningSessionClosesOpenBindingsAtSessionInstantAndLeavesFutureBindingsOpen() throws Exception {
+        DatabaseInitializer initializer = new DatabaseInitializer(tempDir.resolve("bindings-session.db"));
+        SqliteTrafficRepository repository = new SqliteTrafficRepository(initializer);
+        Instant session = Instant.parse("2026-01-01T00:00:01.100000000Z");
+        UUID device = UUID.fromString("00000000-0000-0000-0000-000000000030");
+        repository.saveBinding(new TrafficAddressBinding(device, "192.0.2.10", "aa:bb:cc:dd:ee:10",
+                AttributionMethod.DEVICE_REGISTRY, MeasurementConfidence.HIGH, "test", "due",
+                Instant.parse("2026-01-01T00:00:01.099999999Z"), null));
+        repository.saveBinding(new TrafficAddressBinding(device, "192.0.2.11", "aa:bb:cc:dd:ee:11",
+                AttributionMethod.DEVICE_REGISTRY, MeasurementConfidence.HIGH, "test", "future",
+                Instant.parse("2026-01-01T00:00:01.200000000Z"), null));
+
+        new TrafficBindingService(repository).beginSession(session);
+
+        var bindings = repository.findBindings();
+        assertEquals(2, bindings.size());
+        assertEquals(session, bindings.get(0).validUntil());
+        assertNull(bindings.get(1).validUntil());
+    }
+
+    @Test
+    void beginningSessionSucceedsWhenNoOpenBindingsExist() throws Exception {
+        DatabaseInitializer initializer = new DatabaseInitializer(tempDir.resolve("bindings-empty.db"));
+        SqliteTrafficRepository repository = new SqliteTrafficRepository(initializer);
+
+        new TrafficBindingService(repository).beginSession(Instant.parse("2026-01-01T00:00:00Z"));
+
+        assertTrue(repository.findBindings().isEmpty());
     }
 
     private static TrafficSource deviceSource(String id) {
