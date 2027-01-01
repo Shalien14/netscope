@@ -1,20 +1,20 @@
-# NetScope Dashboard
+# NetScope dashboard
 
-Standalone React + TypeScript dashboard for NetScope. It reads the existing `/api/v1` endpoints, subscribes to the local-mode server-sent event stream for live device/Sentinel updates, and presents network overview, device inventory, network health, Sentinel diagnostics, and persisted history.
+Standalone React + TypeScript dashboard for NetScope. It reads the `/api/v1` endpoints, subscribes to the local-mode server-sent event stream for live device/Sentinel updates, and presents network overview, device inventory, network health, traffic intelligence, Sentinel diagnostics, persisted history, and system management. The only mutating requests it sends are the system-management restart and reset `POST` calls.
 
 ## Stack
 
 - React 19, TypeScript, Vite
-- React Router (client-side routes, including lazy-loaded pages, diagnostic report detail, and a real 404 page)
-- TanStack Query for shared fetching, caching, cancellation, and retry policy
-- Native browser `EventSource` for the shared `GET /api/v1/events` live stream (no extra SSE library)
-- Recharts for health latency and packet-loss history (lazy-loaded chart chunks)
+- React Router (client-side routes, lazy-loaded pages, diagnostic report detail, and a real 404 page)
+- TanStack Query for fetching, caching, cancellation, polling, and retry policy
+- Native browser `EventSource` for the shared `GET /api/v1/events` live stream (no SSE library)
+- Recharts for health and traffic charts (lazy chart chunks)
 - Lucide React icons
-- Custom responsive CSS in `src/styles/index.css` (Tailwind tooling is installed, but the dashboard styling is custom CSS)
-- Vitest, Testing Library, and jsdom for deterministic mocked-API unit/component tests
-- Playwright and `@axe-core/playwright` for mocked-API browser tests and automated accessibility checks
+- Custom responsive CSS in `src/styles/index.css` (Tailwind tooling is installed, but dashboard styling is custom CSS)
+- Vitest, Testing Library, and jsdom for mocked-API unit/component tests
+- Playwright and `@axe-core/playwright` for mocked-API browser tests and accessibility checks
 
-No backend business logic is duplicated in the frontend, and no authentication or remote-deployment features are added here.
+Backend business logic is not duplicated in the frontend. There is no login form or remote-deployment implementation here.
 
 ## Run locally
 
@@ -33,11 +33,11 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The Vite dev server proxies `/api` to `http://127.0.0.1:8080`, including the streaming `GET /api/v1/events` response without buffering.
+Open `http://127.0.0.1:5173`. The Vite dev server binds `127.0.0.1:5173` and proxies `/api` to `http://127.0.0.1:8080`, including the streaming `/api/v1/events` response.
 
-`.env.example` documents `VITE_API_BASE_URL`. It defaults to `/api/v1`; set it to an absolute API base URL only when that API permits the dashboard origin. The live stream URL is `${VITE_API_BASE_URL}/events` (default `/api/v1/events`). Never put credentials or secrets in frontend environment variables.
+`.env.example` documents `VITE_API_BASE_URL`. It defaults to `/api/v1`; set it to an absolute API base URL only when that API permits the dashboard origin. The live stream URL is `${apiBaseUrl}/events` (default `/api/v1/events`). Never put credentials or secrets in frontend environment variables.
 
-Live updates require the default local-mode backend, where `/api/v1/events` is available without authentication on the loopback listener. When the backend runs in remote mode (`netscope.api.remote-access-enabled=true`), the endpoint is disabled (unauthenticated `401`, authenticated `403 EVENT_STREAM_UNAVAILABLE`) because native `EventSource` cannot send HTTP Basic credentials; the dashboard shows Disconnected and falls back to REST polling without weakening auth. The live stream is verified against the real local backend with a disposable database; the mocked browser suite uses a controllable in-browser `EventSource` stand-in.
+Live updates require the default local-mode backend, where `/api/v1/events` is available without authentication on the loopback listener. In remote mode (`netscope.api.remote-access-enabled=true`), the stream endpoint is disabled (unauthenticated `401`, authenticated `403 EVENT_STREAM_UNAVAILABLE`) because native `EventSource` cannot send HTTP Basic credentials. The dashboard then does not receive live updates and relies on REST polling/refetching without weakening authentication; the live indicator reflects the browser's EventSource error state (`Reconnecting` while it retries, or `Disconnected` if the browser closes the stream).
 
 ## Routes
 
@@ -46,179 +46,192 @@ Live updates require the default local-mode backend, where `/api/v1/events` is a
 | `/` | Network overview | Shared system, network path, devices, health, and diagnostics endpoints |
 | `/devices` | Devices inventory | `GET /api/v1/devices` |
 | `/health` | Network health | `GET /api/v1/health` and `GET /api/v1/health/history?limit=20` |
-| `/sentinel` | Sentinel latest report and recent reports | `GET /api/v1/diagnostics` and `GET /api/v1/diagnostics/history?limit=20` |
+| `/traffic` | Traffic intelligence | Traffic summary, rates, device usage, history, sources, coverage, reconciliation, comparison, confidence, and audit endpoints |
+| `/sentinel` | Sentinel latest and recent reports | `GET /api/v1/diagnostics` and `GET /api/v1/diagnostics/history?limit=20` |
 | `/sentinel/:reportId` | Diagnostic report detail | `GET /api/v1/diagnostics/{id}` |
-| `/history` | Combined health and diagnostic history | Health and diagnostic history endpoints with the selected `limit`; optional `limit` and `tab` query parameters |
-| `/settings` | Foundation placeholder | No API (configuration is environment based) |
+| `/history` | Combined health and diagnostic history | History endpoints with the selected `limit`; optional URL `limit` and `tab` parameters |
+| `/settings` | System Management | `GET /system/management/status`; `POST /system/management/restart` and reset with confirmation |
 | `*` | Not found page | None |
 
-The sidebar keeps Sentinel active on `/sentinel/:reportId`, and the layout heading shows `Diagnostic report` for detail routes and `Page not found` for unknown routes.
+The sidebar includes Overview, Devices, Network Health, Traffic, Sentinel, History, and Settings. It keeps Sentinel active on `/sentinel/:reportId`; the layout heading shows `Diagnostic report` for detail routes and `Page not found` for unknown routes. The `/settings` route heading is `Settings` with the existing subtitle `Dashboard connection preferences.`; the page content is the System Management panel described below.
 
-All pages except the not-found page are lazy-loaded route chunks (`src/app/router.tsx`). `DashboardLayout` wraps the routed outlet in a `Suspense` boundary with an accessible `Loading page…` status fallback. The not-found page remains in the main bundle so unknown routes render immediately.
+All pages except the not-found page are lazy-loaded route chunks (`src/app/router.tsx`). `DashboardLayout` wraps the routed outlet in a `Suspense` boundary with an accessible `Loading page…` status fallback. The not-found page remains in the main bundle. The topbar Refresh button refetches all active queries.
 
-## Feature behavior
+## Overview
 
-### Overview
+- Shares the hero, metric cards, network path, and activity panels through the TanStack Query cache so opening the dashboard does not duplicate requests.
+- Recent activity links directly to `/sentinel/:reportId`, alongside links to “All findings”, “View history”, “Open network health”, “Device inventory”, and “Health details”.
+- Panels load and fail independently: health metrics stay visible while latency history is loading or failed, and diagnostics/history panels each show partial warnings and retry actions.
+- A failed health request is distinct from missing data: the hero shows `Health data unavailable` and metric cards show `Unavailable` with helper `Health request failed`; a persisted snapshot lacking a measurement shows `Not reported` / `Not included in this snapshot`; and a `404` meaning no snapshot exists yet shows `No health snapshot yet`. Network path rows distinguish pending and failed interface/gateway/subnet requests.
+- If a refresh fails while cached data exists, cached values remain visible with a partial warning. Hero snapshot age updates on a client-side timer.
 
-- Keeps the shared hero, metric cards, network path, and activity panels, all reading from the shared TanStack Query cache so opening the dashboard does not duplicate requests.
-- Recent activity entries link directly to `/sentinel/:reportId` for the report they summarize, in addition to the existing “All findings”, “View history”, “Open network health”, “Device inventory”, and “Health details” links.
-- Panels load and fail independently: health metrics remain visible while latency history is still loading or has failed, and the diagnostics and history panels each show their own partial warning and retry action.
-- A failed health request (`Health data unavailable`, metric value `Health request failed`) is distinct from a persisted snapshot that simply lacks a measurement (`Not reported` / `Not included in this snapshot`) and from a `404` meaning no snapshot exists yet (`No health snapshot yet`). Network path rows distinguish pending and failed interface/gateway/subnet requests.
-- If a refresh fails while cached data exists, the cached values stay visible with a partial warning. Snapshot age in the hero updates on a client-side timer.
+## Devices
 
-### Devices
+- Summary cards count total, online, suspected offline, offline, and unknown devices from `monitoringStatus`; `UNKNOWN` and unrecognised values count as unknown.
+- Inventory shows hostname, UUID, IP addresses, MAC address, interface, discovery sources, first seen, last observed, monitoring status, and last monitoring evaluation time when present.
+- Search matches hostname, IP address, MAC address, and UUID. Status and discovery-source filters are derived from returned data. Hostname, IP, status, and last-observed columns are sortable.
+- An expandable accessible detail panel shows the complete returned record; optional fields display `Not reported`.
+- There is no device-detail API endpoint, so the page does not link to a fake detail page or fetch invented monitoring history.
 
-- Summary cards count total, online, suspected offline, offline, and unknown devices strictly from the returned `monitoringStatus` values. `UNKNOWN` and any unrecognised status are counted as unknown.
-- The inventory shows hostname, UUID, IP addresses, MAC address, interface, discovery sources, first seen, last observed, monitoring status, and last monitoring evaluation time when present.
-- Search matches hostname, IP address, MAC address, and UUID. Monitoring-status and discovery-source filters are derived from returned data. Columns for hostname, IP, status, and last observed time are sortable.
-- An accessible expandable detail panel shows the complete returned device record; optional fields display `Not reported` instead of invented values.
-- There is no device-detail API endpoint, so the page does not link to a fake device detail page or fetch invented monitoring history.
+## Network health
 
-### Network health
+- Shows the latest persisted snapshot (or the backend's startup-report fallback): overall assessment, gateway/external/DNS statuses, quality classification, quality findings, assessment conditions, contributing measurements, and timestamps.
+- Measurement cards show latency min/avg/max/sample count and packet-loss percentage/failed/successful probe counts when available. External latency is labelled **External TCP connect latency** (port 443 connection establishment, not ICMP RTT), and external packet loss is labelled **External packet-loss diagnostic** because it is a separate reachability diagnostic that may be unavailable when no reachability responses are observed.
+- Gateway, external, and DNS information panels expose targets, timestamps, query counts, resolution latency, and failed hostnames. External panel text explains the TCP connect latency versus ICMP diagnostic distinction. Missing optional measurements render explicit empty cards rather than synthesized values.
+- **Live freshness:** the latest health query polls `/health` every 5 seconds (`refetchInterval: 5_000`) with a 2-second stale time. Snapshot age is shown against the current time and refreshed by a lightweight client-side timer (`useSnapshotFreshness` + `SnapshotFreshness`), scheduled only for the next age or staleness boundary and cleaned up on unmount.
+- Snapshots are marked `Stale` only when older than `HEALTH_STALE_AFTER_MS` (5 minutes; exactly 5 minutes is not stale). The warning explains the age, threshold, and that backend health checks default to every 10 seconds, while device presence monitoring is separate (about 30 seconds).
+- **Charts and data tables:** Recharts lines use only persisted history snapshots (newest-first API data plotted chronologically). Latency and packet-loss charts omit snapshots with no measurement for that chart and do not connect across missing values; series use text descriptions and solid/dashed styles, not color alone. Labelled `Chart data tables` list the same plotted snapshots oldest→newest with full timestamps and values, marking an absent gateway or external value within a plotted snapshot as `Not measured`; snapshots with no measurement for a chart are omitted from that chart and its table. Charts expose accessible names/descriptions.
 
-- Shows the latest persisted snapshot: overall assessment, gateway/external/DNS statuses, quality classification, quality findings, assessment conditions, contributing measurements, and measurement timestamps.
-- Measurement cards show latency min/avg/max/sample count and packet-loss percentage/failed/successful probe counts for gateway, external connectivity, and DNS when available. External latency is labelled **External TCP connect latency** (time to establish a TCP connection on port 443, not ICMP RTT), and external packet loss is labelled **External packet-loss diagnostic** because it is a separate reachability diagnostic that may be unavailable when no reachability responses are observed.
-- Gateway, external connectivity, and DNS information panels expose targets, measurement timestamps, query counts, resolution latency, and failed hostnames. The external panel explains the TCP connect latency versus ICMP diagnostic distinction. Missing optional measurements render explicit empty cards instead of synthesized values.
-- **Live snapshot freshness:** the latest health query polls `/health` every 5 seconds (`refetchInterval: 5_000`) with a 2-second stale time while preserving its existing query key and retry policy. Snapshot age is also shown against the current time and refreshed periodically by a lightweight client-side timer (`useSnapshotFreshness` + the isolated `SnapshotFreshness` leaf), scheduled only for the next age-label or staleness boundary, cleaned up on unmount, and supporting an injectable clock and threshold for deterministic tests. The recorded snapshot timestamp is always displayed in a `<time dateTime>` element.
-- Snapshots are marked `Stale` only when older than the centralized threshold `HEALTH_STALE_AFTER_MS` (5 minutes / 300,000 ms; exactly 5 minutes is not stale). The warning explains the age, the threshold, and that the backend checks health continuously by default every 10 seconds, so staleness may mean checks or persistence are failing or the service is paused. Device presence monitoring (`DEVICE_MONITORING_INTERVAL_MS`, about 30 seconds) is explicitly described as separate from health snapshot freshness.
-- **Charts:** Recharts lines are built only from persisted history snapshots (newest-first API data is plotted chronologically). Latency and packet-loss charts omit snapshots with no measurement and do not connect across missing values; external TCP connect latency is a solid blue line with a dashed green gateway line, and the separate external packet-loss diagnostic is a solid red line with a dashed amber gateway line (names include “(solid)”/“(dashed)”, so series are not distinguished by color alone). Each chart is a labelled `figure`/`img` with a screen-reader description and a “values are never interpolated or filled in” note.
-- **Chart data tables:** an eager `Chart data tables` section renders “Latency history data” and “Packet-loss history data” tables listing every persisted snapshot oldest→newest with full `<time dateTime>` timestamps, actual gateway and external values with units, and `Not measured` for missing values. External latency is labelled as TCP connect latency and external packet loss as a separate reachability diagnostic. Each table has a caption and sits in a focusable, horizontally scrollable region (stacked card layout on narrow screens). The tables render even while the lazy chart chunk is loading.
+## Sentinel
 
-### Sentinel
+- Shows the latest report timestamp, summary, finding count, and counts for `CRITICAL`, `WARNING`, and `INFO`.
+- Each finding card shows title, severity, confidence, category, explanation, recommended next action, and supporting evidence (source, observation, timestamp). Missing optional evidence shows an explicit empty message.
+- Severity and confidence use distinct styling plus text labels.
+- A `404` from the latest-report endpoint is shown as `No diagnostic report available` with a note that no report has been persisted yet, not as an API failure. Empty findings and API-unavailable states are separate.
+- Report detail routes validate the ID client-side, fetch `/diagnostics/{id}` once, and distinguish loading, missing report (`404`), invalid ID, and request failure. Diagnostic rules are not reimplemented in the frontend.
+- The latest-report panel and recent-report list show a partial warning if a refresh fails while cached reports remain visible.
 
-- Shows the latest report timestamp, summary, total finding count, and counts for `CRITICAL`, `WARNING`, and `INFO` findings.
-- Each finding card displays title, severity, confidence, category, explanation, recommended next action, and supporting evidence (source, observation, observed timestamp). Missing optional evidence is shown as an explicit empty message.
-- Severity uses distinct critical/warning/info/unknown styling and an accessible text label. Confidence uses an indicator with a text value.
-- A 404 from the latest report endpoint is shown as “no report yet”, not as an API failure. Empty findings and API-unavailable states are separate.
-- Report detail routes validate the ID client-side, fetch `/diagnostics/{id}` once, and distinguish loading, missing report (404), invalid ID, and request failure states. Diagnostics rules and causes are not reimplemented in the frontend.
-- Recent reports in the list and sidebar show a partial warning if a refresh fails while cached reports remain visible.
+## History
 
-### History
+- Combines persisted health snapshots and Sentinel reports newest first, with timestamps, health status/quality/gateway status, and finding counts/highest severity.
+- A “Records per endpoint” selector offers 10, 20 (default), 50, and 100. The value is sent as `limit`, included in query keys, and shown in the API summary.
+- Tabs filter already retrieved records between All history, Health history, and Diagnostic history. Both queries are fetched once per limit regardless of tab, so switching tabs does not duplicate requests.
+- URL state: `limit` and `tab` sync to `?limit=50&tab=health` (`tab=health|diagnostics`; default `all` and limit `20` are omitted). Reload/share restores state, and back/forward restores previous tab/limit from cache without extra requests. Tabs support roving focus and Arrow/Home/End keys.
+- Invalid URL limits clamp to 1–100; valid non-preset limits (for example `limit=37`) are preserved and offered. Invalid tabs fall back to All history.
+- Fewer returned records than the selected limit is stated explicitly. Empty tabs have their own empty states.
+- This is client-side filtering of bounded API results. The API has newest-first history (`limit` 1–100, default 20) without date ranges, arbitrary pagination, or total counts.
 
-- Combines persisted health snapshots and Sentinel reports newest first, with timestamps, health status/quality/gateway status, and diagnostic finding counts/highest severity.
-- A “Records per endpoint” selector offers 10, 20 (default), 50, and 100 records. The selection is sent to the API as the `limit` query parameter, included in every history query key, and shown in the API summary text.
-- Tabs filter the already retrieved records between All history, Health history, and Diagnostic history. Both history queries are fetched once per limit regardless of tab, so switching tabs never triggers duplicate requests.
-- **URL state:** `limit` and `tab` are synchronized to URL query parameters (`?limit=50&tab=health`, with `tab=health|diagnostics`; the default `all` tab and default `limit=20` are omitted for clean URLs). Reloading or sharing a URL restores the same limit and tab, and browser back/forward restores previous tab/limit states from cache without extra requests. The tablist supports roving focus with Arrow/Home/End keys.
-- Invalid limits in the URL are validated and clamped to the API range 1–100; a valid non-preset limit (for example `?limit=37`) is preserved and offered in the selector. Invalid tab values fall back to All history.
-- When fewer records exist than the selected limit, the UI states this explicitly (for example “Fewer records exist than the selected limit of 50, so every snapshot returned by the API is shown.”). Empty tabs have their own empty states.
-- This remains client-side filtering of bounded API results only. The API exposes newest-first history (`limit` 1–100, default 20) and no date-range filters, arbitrary pagination, or total counts; the UI does not imply otherwise.
-- Opening a diagnostic report detail performs the single `/diagnostics/{id}` request.
+## Traffic
 
-### Real-time updates (SSE)
+The `/traffic` page is read-only and starts with a limitation note: traffic values come only from configured sources; host interface counters describe the collector machine, not every LAN device; per-device values require a reliable source and binding; ARP, ping, and monitoring never fabricate usage.
 
-The dashboard connects to the backend server-sent event stream (`GET /api/v1/events`) so device transitions and new Sentinel reports appear without a page reload. The stream URL is derived from the same `apiBaseUrl` configuration as REST requests and is never fetched with `apiGet()`.
+- **Current rates** — scope cards from `/traffic/rates` show measured host, network-total, and per-device rates or an explicit `UNSUPPORTED` detail, with stale markers.
+- **Traffic summaries** — Today, This week, and This month cards separately show Host traffic, Per-device, Network total, and Unattributed totals using UTC calendar windows. `MEASURED`, `UNSUPPORTED`, `UNATTRIBUTED`, and `STALE` badges remain distinct.
+- **Historical comparisons** — day/week/month cards compare the current window with the previous equivalent window, falling back from `NETWORK_TOTAL` to `HOST_TRAFFIC`/first scope and showing unavailable detail when either window lacks data.
+- **Attribution confidence** — a pie chart and list show measured volume by existing confidence category, including `UNATTRIBUTED` and unavailable/empty states.
+- **Per-device historical usage** — selects a device from the current top per-device ranking and a period (Today/This week/This month), then shows usage totals and a daily history chart; devices without measurements are not invented.
+- **Decision audit history** — paged attribution decisions and domain-filtered source-selection decisions, with a source-selection detail lookup. The UI pages with size 10 and keeps a stable `snapshotAt` for each audit list.
+- **Device ranking** — period (Today/This week/This month), sort (Total/Upload/Download bytes), and a fixed limit of 10. Only devices with actual per-device accounting intervals appear; the empty state explains that host interface counters cannot identify devices.
+- **Unattributed traffic** — shows measured unassigned bytes and interval count; unmatched traffic stays explicit and is never assigned to an arbitrary device.
+- **Traffic history** — hourly UTC rollups for the last 24 hours as a chart and table; absent buckets are gaps, not zero-filled values.
+- **Traffic sources** — source cards show health status, detail, per-device/directional/privilege capabilities, last attempt, and last success or `never`.
+- **Network measurement coverage** — capability and coverage status, configured domains, gaps, and overlapping sources. Overlaps remain visible with a note that both sources stay visible and totals are not automatically combined.
+- **Traffic reconciliation** — shows aggregate, device-attributed, and unattributed totals, measured coverage, sources, and detail when comparable; otherwise an explicit “Reconciliation unavailable” empty state with the API detail.
 
-- **Single shared connection:** `NetScopeEventsProvider` sits under `QueryClientProvider` in `AppProviders` and owns one browser `EventSource` per mounted application. The provider registers each listener once, removes every listener and closes the connection on unmount, and is React StrictMode-safe (the discarded development mount is closed cleanly; it never drives updates).
-- **Events consumed:** named SSE frames `device.status.changed`, `sentinel.report.published`, and `resync.required`. Each frame's `data` is parsed as the versioned JSON envelope (`version: 1`); malformed JSON, unknown event types, mismatched envelopes, and unsupported versions are ignored without closing the stream. Heartbeat/connected comments are handled by the browser and do not produce UI notifications.
-- **Query invalidation:** `device.status.changed` invalidates the device query (`['devices']`). `sentinel.report.published` invalidates the latest diagnostic report and all diagnostic history limits (`['diagnostics', 'latest']` and the `['diagnostics', 'history']` prefix) while leaving immutable report detail queries (`['diagnostics', 'detail', id]`) untouched. `resync.required` invalidates every cached query and refetches all active queries from authoritative REST resources instead of assuming event history can be replayed.
-- **Connection recovery:** every successful open or native reconnect invalidates the event-driven queries (devices, latest diagnostics, diagnostic history) to recover changes missed while the stream was down. On reconnect the browser's `EventSource` sends `Last-Event-ID` automatically; if the backend cannot replay from that cursor it emits `resync.required`, which triggers the full refresh above.
-- **Bounded coalescing:** invalidation requests are batched in a 150 ms window anchored to the first event in a burst. Rapid bursts produce at most one devices refetch and one diagnostics summary refresh per window; new events arriving after a window start a new bounded window. Bursts never postpone a refresh indefinitely.
-- **Reconnection and fallback:** the frontend does not run a manual retry loop; native `EventSource` handles transient disconnects and server restarts. Existing REST query behavior is preserved as the fallback (including the 30-second `/system` status poll, the 5-second `/health` poll, and stale-time refetching), so pages remain usable when the stream is unavailable.
-- **Connection indicator:** a compact accessible chip in the topbar (`role="status"`, polite live region) shows Connecting, Connected, Reconnecting, or Disconnected for the SSE transport only. It is separate from the “API connected/unavailable” REST indicator; health updates are delivered through REST polling, not SSE.
-- **Remote-mode limitation:** when the backend runs with `netscope.api.remote-access-enabled=true`, `GET /api/v1/events` is intentionally unavailable (`401` unauthenticated, `403 EVENT_STREAM_UNAVAILABLE` authenticated) because native `EventSource` cannot send HTTP Basic credentials. The dashboard then shows Disconnected and continues using REST polling/refetching; no authentication is bypassed and no credentials are added to frontend configuration. Remote deployments should use REST polling or an existing same-origin authenticated gateway/proxy.
-- **Known limitations:** the stream publishes only actual device status transitions and successful Sentinel report publications; health checks and the runtime lifecycle are not pushed as events, and there is no fresh full-data event replay in the client. The frontend keeps its polling fallback rather than synthesizing state from partial event payloads. Reverse proxies must not buffer `/api/v1/events` or compress that path (the bundled Vite dev proxy already streams it correctly).
+Each panel loads/errors independently with its own retry action. Traffic history and rates poll while other views refresh less often (see the polling table below).
+
+## System management
+
+The `/settings` page contains the **System Management** panel (`Backend lifecycle and persistent data`), not a connection-preferences form. Configuration remains environment/Java-property based.
+
+- **Status display** — polls `GET /api/v1/system/management/status` every 3 seconds with a 2-second stale time and normal retry policy. Cards show Backend status and Collector status; a separate line shows Last successful startup (`Not available` when absent). Initial loading shows `Loading system management status`; an initial status failure shows `System status unavailable` with Retry.
+- **Status detail and busy state** — a status region shows `Applying system-management operation…` while a mutation is pending, otherwise the latest mutation result detail or current status detail.
+- **Restart** — the Restart button opens a confirmation dialog titled “Restart the NetScope backend?”, explaining that stored data is preserved but the API will be briefly unavailable. “Confirm restart” sends `POST /api/v1/system/management/restart` with no body. This restarts the in-process runtime, not the operating-system process.
+- **Reset all data** — the danger button opens “Reset all NetScope data?”, warning that stored data is permanently deleted. The user must type exactly `RESET` in the “Reset confirmation” field; “Confirm reset” stays disabled until the value matches exactly. Submitting sends `POST /api/v1/system/management/reset` with `{"confirmation":"RESET"}`. The panel text states that configuration and credentials are not changed.
+- **Dialogs and pending state** — dialogs use `role="dialog"`, `aria-modal="true"`, and the heading as their accessible name. While either mutation is pending, both page action buttons and the dialog Cancel/confirm buttons are disabled and the confirm button text is `Working…`; Cancel cannot close a pending dialog.
+- **Success handling** — a successful restart/reset response is written directly into the shared management-status query cache (`setQueryData`), so the returned RUNNING state and detail appear immediately without waiting for the next poll. The confirmation dialog remains open until cancelled.
+- **Failure handling** — a failed mutation shows the accessible alert “The operation could not be completed. The backend may still be recovering; check the status again.”, invalidates the management-status query, and triggers a refetch so recovered/error state becomes visible. This applies to both restart and reset errors.
+
+## Real-time updates (SSE)
+
+The dashboard opens `GET /api/v1/events` so device transitions and newly persisted Sentinel reports appear without a page reload. The stream URL uses the same `apiBaseUrl` as REST requests and is never fetched with `apiGet()`.
+
+- **Single shared connection:** `NetScopeEventsProvider` sits under `QueryClientProvider` in `AppProviders` and owns one browser `EventSource` per mounted application. It registers listeners once, removes them and closes the connection on unmount, and handles React StrictMode's discarded development mount.
+- **Events consumed:** named frames `device.status.changed`, `sentinel.report.published`, and `resync.required`. Each frame's `data` is parsed as the versioned JSON envelope (`version: 1`); malformed JSON, unknown event types, mismatched envelopes, and unsupported versions are ignored without closing the stream. Connected/heartbeat comments produce no UI notifications.
+- **Query invalidation:** `device.status.changed` invalidates `['devices']`. `sentinel.report.published` invalidates the latest diagnostic report and all diagnostic history limits while leaving immutable report detail queries untouched. `resync.required` invalidates every cached query and refetches active queries from authoritative REST resources.
+- **Connection recovery:** every successful open or native reconnect invalidates the event-driven queries (devices, latest diagnostics, diagnostic history) to recover changes missed while the stream was down. The browser sends `Last-Event-ID` on reconnect; if the backend cannot replay it, `resync.required` triggers a full refresh.
+- **Bounded coalescing:** invalidations are batched in a 150 ms window anchored to the first event in a burst. Rapid bursts cause at most one devices refetch and one diagnostics refresh per window; later events start a new bounded window, so bursts never postpone refresh indefinitely.
+- **Reconnection and fallback:** no manual retry loop is used; native `EventSource` handles transient disconnects and runtime restarts. REST polling and stale-time refetching remain usable when the stream is unavailable, including the 30-second `/system` status poll, 3-second system-management poll, 5-second `/health` poll, and traffic polls.
+- **Connection indicator:** a compact accessible chip in the topbar (`role="status"`, polite live region) shows Connecting, Connected, Reconnecting, or Disconnected for the SSE transport only. It is separate from the REST “API connected/unavailable” indicator. Health updates arrive through REST polling, not SSE.
+- **Remote-mode limitation:** with `netscope.api.remote-access-enabled=true`, `GET /api/v1/events` is unavailable (`401` unauthenticated, `403 EVENT_STREAM_UNAVAILABLE` authenticated). The dashboard never reports Connected and continues with REST polling; the indicator shows Reconnecting while the browser retries or Disconnected if the browser closes the stream. No authentication is bypassed and no credentials are added to frontend configuration.
+- **Known limitations:** only actual device status transitions and successfully persisted Sentinel reports are published; health checks and runtime lifecycle are not pushed as events, and the client does not synthesize full state from partial event payloads. Reverse proxies must not buffer or compress `/api/v1/events`.
+
+## Polling and refresh behavior
+
+TanStack Query defaults are `staleTime: 20s`, `gcTime: 5 minutes`, `refetchOnWindowFocus: false`, and one retry for non-4xx failures; `systemQuery` disables retries. Component query options override these as follows:
+
+| Data | Poll interval | Stale time |
+| --- | --- | --- |
+| System status (`/system`) | 30 s | 10 s |
+| System management status | 3 s | 2 s |
+| Latest health (`/health`) | 5 s | 2 s |
+| Current traffic rates | 2 s | 1 s |
+| Traffic summaries, device ranking, unattributed, sources, reconciliation | 30 s | 15 s |
+| Traffic coverage | 30 s | 10 s |
+| Traffic history (hourly and selected-device daily) | 60 s | 30 s |
+| Interfaces, gateway, subnet, devices, health history, diagnostics latest/history, diagnostic detail | no interval | 20 s |
+| Traffic comparison, confidence distribution, per-device usage, audit pages/details | no interval | 30 s (per-device usage: 15 s) |
+
+SSE invalidation refreshes devices and diagnostic data independently of their timers. The topbar Refresh button refetches active queries immediately.
 
 ## Navigation and layout
 
 - Desktop (> 960px) keeps the collapsible `<aside aria-label="Sidebar">` complementary landmark; collapse state persists across client-side route changes.
-- At ≤ 960px navigation becomes a modal drawer: the trigger exposes `aria-expanded`, `aria-controls`, and `aria-haspopup="dialog"`; an open drawer uses `role="dialog"`, `aria-modal="true"`, and `aria-label="Navigation menu"`. Opening moves focus to the active navigation link, Tab/Shift+Tab are trapped inside the drawer, Escape closes it, and focus returns to the trigger. The close button, scrim click, choosing a navigation link, and route changes (including browser back/forward) all close the drawer.
-- While the drawer is open, background content is `inert` plus `aria-hidden`, body scrolling is locked, and the off-canvas drawer is hidden with `visibility: hidden`. The trigger/toggle controls stay at least keyboard reachable.
+- At ≤ 960px navigation becomes a modal drawer: the trigger exposes `aria-expanded`, `aria-controls`, and `aria-haspopup="dialog"`; the open drawer uses `role="dialog"`, `aria-modal="true"`, and `aria-label="Navigation menu"`. Opening moves focus to the active navigation link, Tab/Shift+Tab are trapped, Escape closes, and focus returns to the trigger. Close button, scrim click, choosing a link, and route changes all close it.
+- While the drawer is open, background content is `inert` and `aria-hidden`, body scrolling is locked, and the off-canvas drawer is hidden with `visibility: hidden`.
 - A “Skip to main content” link is the first tab stop and moves focus to `<main id="main-content">` without changing the route.
 
 ## Shared frontend infrastructure
 
-- `src/lib/api/client.ts` provides the typed GET client, timeout handling, caller-cancellation safety, safe API error mapping, and invalid-success-response detection. It is not used for SSE.
-- `src/lib/api/queries.ts` centralizes parameterized query keys, history limit normalization, query factories, diagnostic detail queries, and retry policy. Normal 4xx responses (including 404) are never retried; other failures receive one retry. The system status query remains non-retrying.
-- `src/lib/events/NetScopeEventsProvider.tsx` owns the shared `EventSource` and exposes connection state; `src/lib/events/events.ts` validates versioned event envelopes; `src/lib/events/invalidationQueue.ts` batches and applies TanStack Query invalidations. `src/components/layout/RealtimeConnectionStatus.tsx` renders the topbar SSE indicator.
-- `src/lib/utils/format.ts` centralizes timestamp parsing/formatting, snapshot age/staleness calculations, freshness timer delay scheduling, metric formatting, and safe severity ranking.
-- `src/lib/hooks/useSnapshotFreshness.ts` owns the freshness clock/timer; `src/components/dashboard/SnapshotFreshness.tsx` is the isolated display component used on the health page.
-- Shared UI components cover responsive panels (labelled with `aria-labelledby`), cards, search/filter controls, status/severity badges, confidence, evidence lists, detail panels, loading/error/empty/empty-filter states, finding cards, and measurement cards. Error retry buttons announce their context (`Try again: <title>`).
+- `src/lib/api/client.ts` provides the typed GET/POST client, JSON body support, 12-second timeout, caller-cancellation safety, safe API error mapping, and invalid-success-response detection. It is not used for SSE.
+- `src/lib/api/queries.ts` centralizes parameterized query keys, history/limit normalization, query factories, diagnostic detail queries, system-management status/restart/reset, traffic queries, and retry policy. Normal 4xx responses (including 404) are never retried; other failures get one retry. System status remains non-retrying.
+- `src/lib/events/NetScopeEventsProvider.tsx` owns the shared `EventSource` and connection state; `src/lib/events/events.ts` validates versioned envelopes; `src/lib/events/invalidationQueue.ts` batches TanStack Query invalidations. `src/components/layout/RealtimeConnectionStatus.tsx` renders the topbar SSE indicator.
+- `src/lib/utils/format.ts` centralizes timestamp formatting, snapshot age/staleness calculations, freshness timer scheduling, metric formatting, and severity ranking.
+- Shared UI components cover responsive panels, cards, search/filter controls, status/severity badges, confidence indicators, evidence lists, detail panels, loading/error/empty states, finding cards, measurement cards, and confirmation dialogs. Error retry buttons announce their context.
 - Typed API DTOs live in `src/types/api.ts`.
 
 ## API endpoints consumed
 
-All requests are read-only `GET` requests against the configured base URL (default `/api/v1`):
+- **System:** `GET /system`, `GET /system/management/status`, `POST /system/management/restart`, `POST /system/management/reset` with `{"confirmation":"RESET"}`.
+- **Network:** `GET /network/interfaces`, `/network/gateway`, `/network/subnet`.
+- **Devices, health, Sentinel:** `GET /devices`, `/health`, `/health/history?limit=…`, `/diagnostics`, `/diagnostics/history?limit=…`, `/diagnostics/{id}`.
+- **Traffic:** `GET /traffic/summary?period=…`, `/traffic/rates`, `/traffic/devices?period=…&limit=…&sort=…`, `/traffic/devices/{deviceId}/usage?period=…`, `/traffic/history?…`, `/traffic/unattributed?period=…`, `/traffic/sources`, `/traffic/coverage`, `/traffic/reconciliation`, `/traffic/comparison?period=…`, `/traffic/confidence-distribution?period=…`, `/traffic/attribution/decisions?page=…&pageSize=10&snapshotAt=…`, `/traffic/source-selection/decisions?domainId=…&page=…&pageSize=10&snapshotAt=…`, `/traffic/source-selection/decisions/{decisionId}`.
+- **Live stream:** `GET /events` (`text/event-stream`), opened by native `EventSource`, not the JSON client.
 
-- `/system`
-- `/network/interfaces`
-- `/network/gateway`
-- `/network/subnet`
-- `/devices`
-- `/health`
-- `/health/history?limit=20` (the History page uses the selected limit)
-- `/diagnostics`
-- `/diagnostics/history?limit=20` (the History page uses the selected limit)
-- `/diagnostics/{id}`
-- `/events` — `GET` server-sent event stream (`text/event-stream`) opened by the native `EventSource`, not by the JSON `apiGet()` client
-
-Query factories normalize configured limits to the API-supported range of 1–100. The default history limit is 20.
+Query factories normalize history limits to 1–100 (default 20) and traffic ranking limits to 1–100 (default 10). Audit pages use snapshot pagination with page size 10. There are no traffic-ingestion or configuration-editing requests.
 
 ## Backend limitations reflected in the UI
 
-- The backend runs initial and recurring health checks on a dedicated scheduler (default every 10 seconds, configurable with `netscope.health.interval-seconds`). The dashboard polls the latest persisted snapshot every 5 seconds with a 2-second stale time; snapshot age can still grow if health checks or persistence fail or the service is paused.
-- Device monitoring runs on the backend's existing schedule (about 30 seconds), independent of health snapshot freshness. Traffic collection remains on its separate 2-second interval.
-- Sentinel runs once after the first completed monitoring cycle.
-- `/health` and `/diagnostics` return `404` when no persisted report exists yet; history endpoints return `200` with an empty collection. The dashboard treats these 404s as “nothing persisted yet”, not as request failures.
-- History endpoints accept only a `limit` of 1–100 and return newest-first results. There are no date filters, pagination cursors, total counts, or server-side sorting options.
-- There is no device-detail endpoint or device monitoring history endpoint.
-- Invalid history limits or malformed diagnostic IDs return `400`; unknown positive diagnostic IDs return `404`.
-- Live events cover only device status transitions and Sentinel report publication. Health snapshots are not streamed as SSE events; the dashboard refreshes them through REST polling and also refreshes them on reconnect or resync.
-- Remote mode disables the SSE endpoint (see above); the topbar live indicator reflects that transport state independently from API reachability.
+- Backend health checks run initially at startup and then on a dedicated scheduler (default every 10 seconds, `netscope.health.interval-seconds`). The dashboard polls the latest snapshot every 5 seconds with a 2-second stale time; snapshot age still grows if checks or persistence fail or the service is paused.
+- Device monitoring runs on its own backend schedule (default 30 seconds), independent of health freshness. Traffic collection defaults to a separate 2-second interval.
+- Sentinel runs after the first completed device-monitoring cycle and on later cycles only when a device status changed. It is not triggered by health checks.
+- `/health` returns `404` only when neither a persisted snapshot nor an in-memory startup report exists; `/diagnostics` returns `404` when no persisted report exists. History endpoints return `200` with an empty collection. The dashboard treats these 404s as “nothing persisted yet”, not request failures.
+- History endpoints accept only `limit` 1–100 and return newest-first results. There are no date filters, pagination cursors, total counts, or server-side sorting options.
+- There is no device-detail endpoint or device-monitoring-history endpoint.
+- Invalid enum/query values and malformed IDs return `400`; unknown positive diagnostic IDs, unknown devices, and missing reports return `404`.
+- Traffic has no ingestion endpoint, and host interface counters cannot identify LAN devices. Per-device states stay empty or `UNSUPPORTED` unless a reliable per-device source and binding exist.
+- Live events cover only device status transitions and successfully persisted Sentinel reports. Health snapshots and runtime lifecycle are not streamed; the dashboard refreshes them through REST polling/refetching and also refreshes on reconnect or resync.
+- Remote mode disables the SSE endpoint; the topbar live indicator reflects transport state independently from API reachability.
+- System-management restart/reset are in-process operations; reset permanently deletes persisted NetScope data and creates a new database. Neither restarts the JVM or operating-system process.
 
 ## Accessibility and responsive behavior
 
-- Breakpoints: `1120px` (narrower desktop padding/grids), `960px` (mobile drawer navigation replaces the sidebar), `760px` (stacked inventory cards, stacked chart data tables, single-column overview/health details, stacked history toolbar), and `540px` (compact spacing/typography). Inventory rows render as a horizontally scrollable table above `760px` and as labelled stacked cards at `760px` and below; chart data tables switch to labelled stacked rows at `760px` and below; the compact summary/measurement grids reflow down to two columns and one column at the narrowest widths.
-- Search/filter controls and the history limit selector have associated labels; sortable headers expose `aria-sort`; the device detail toggle exposes `aria-expanded`/`aria-controls` and the panel is a labelled region with a close button.
-- History tabs use `tablist`/`tab`/`tabpanel` roles with roving `tabIndex` and keyboard navigation (Arrow keys, Home, End). Links and buttons have visible text or accessible names.
-- Status, severity, trend, and chart series are communicated with text/line style and labels, not color alone. Charts expose accessible names and descriptions and are backed by the data tables described above.
-- Visible `:focus-visible` outlines are defined for interactive controls, selects, and focusable regions; `prefers-reduced-motion` support is inherited from the base styles.
-- Text colors used for secondary/meta information were raised to meet WCAG AA contrast on the dark surfaces, and automated axe checks run against every page in the browser suite.
+- Breakpoints: `1120px` (narrower desktop padding/grids), `960px` (mobile drawer replaces sidebar), `760px` (stacked inventory/chart tables and single-column layouts), and `540px` (compact spacing/typography).
+- Search/filter controls and the history limit selector have labels; sortable headers expose `aria-sort`; device detail toggles expose `aria-expanded`/`aria-controls`; dialogs use `aria-modal` and labelled headings; status/error messages use live regions.
+- History tabs use `tablist`/`tab`/`tabpanel` roles with roving focus and Arrow/Home/End keys. Links and buttons have visible text or accessible names.
+- Status, severity, trend, and chart series are communicated with text/line style and labels, not color alone. Charts expose accessible names/descriptions and are backed by data tables.
+- Visible `:focus-visible` outlines are defined for interactive controls, selects, and focusable regions; `prefers-reduced-motion` support is inherited from base styles.
+- Automated axe scans run in the browser suite against every page and key UI states.
 
 ## Tests and checks
 
 ```sh
 npm test          # Vitest + Testing Library (jsdom, mocked DTOs; no Java backend)
-npx tsc -b        # strict TypeScript-only check
-npm run build     # TypeScript build + Vite production build
-npm audit         # dependency audit
+npm run test:watch
+npx tsc -b        # TypeScript build check (also run by npm run build)
+npm run build     # tsc -b && vite build
 npm run test:e2e  # Playwright browser + axe tests against the production build, mocked API
 ```
 
-### Unit and component tests (Vitest)
+Current verified counts at this revision:
 
-Tests cover:
+- **Vitest:** 19 test files / 124 tests passing. Coverage includes system management (status display, reset confirmation gating, restart cancellation, failed-mutation status refetch), traffic (measured host rates and explicit unsupported per-device state), health freshness/labels/charts/tables, overview/device/Sentinel/history pages, SSE provider/invalidation/coalescing, query keys and polling options, routing/lazy loading, client error/timeout handling, and formatting.
+- **Playwright:** `npx playwright test --list` reports 147 project-tests in 5 spec files across the desktop/tablet/mobile projects. Specs cover every route (including `/traffic` and `/settings`) at all three viewports, loading/API-unavailable/404 states, feature interactions, history URL state, snapshot freshness with a fake clock, chart alternatives, navigation/drawer behavior, route-level code splitting, live update/reconnect/resync flows, and axe accessibility scans.
 
-- Devices: inventory rendering, status counts including unknown/unrecognised statuses, search, filters/clear, sorting, accessible detail panel, empty state, API failure.
-- Health: latest assessment, optional measurements, persisted history charts, missing history, history failure, stale snapshots, continuous-assessment context, 404 and API errors, snapshot freshness updates on a timer, threshold boundaries (exactly 5 minutes is not stale), timer cleanup, deterministic clock behavior, chart accessible names/descriptions, chart data tables with timestamps and values, and honest `Not measured` rendering for missing values.
-- Sentinel: latest report, severity counts, multiple findings, empty findings, evidence fallbacks (including multiple evidence entries sharing a source and timestamp without duplicate-key warnings), missing report, API failure, detail loading, detail 404/invalid ID/retry/empty findings, partial refresh warning.
-- History: limit selector, limit-specific query keys and API requests, URL sync for `limit` and `tab`, clamping/invalid values, non-preset limits, browser back/forward via `createMemoryRouter`, no duplicate requests on tab switches, keyboard tab navigation, per-tab empty states and “fewer records than limit” notices, partial failure, navigation to Sentinel detail.
-- Overview: report-ID links from recent activity, preserved links, independent panel loading, history failure not hiding health metrics, failed health request vs missing measurement vs 404 snapshot, cached-data partial warning, per-row network path errors, chart description, stale hero freshness.
-- Navigation and layout: mobile drawer dialog semantics/inert background/focus move, Escape close and focus return, Tab trap, nav click/scrim/close-button/route-change close, desktop sidebar collapse regression, skip link.
-- Real-time updates (Vitest with a controllable `EventSource` mock): single shared connection and listener registration, cleanup/close on unmount, StrictMode discarded-mount cleanup, device event invalidation, Sentinel invalidation of latest + all history limits without touching detail, connect/reconnect invalidation, resync refetch of active resources including health, malformed JSON/unknown event types/mismatched envelopes/unsupported versions ignored, burst coalescing and bounded windows, active React Query refetch with UI update, connection status UI (Connecting/Connected/Reconnecting/Disconnected), and separation from API connectivity status. Envelope parsing and query key boundaries are unit-tested separately.
-- Routing and performance: lazy route fallback, on-demand chunk loading, unknown route, invalid detail ID with no fetch, route titles, active navigation, back/forward navigation, 404 handling.
-- Shared infrastructure: parameterized query keys, normalized limits, history/detail query URLs and enablement, health polling (`refetchInterval: 5_000`, `staleTime: 2_000`), retry policy (no retry on 404/4xx), client errors/timeouts/cancellation, formatting/age/freshness-delay helpers.
+### Browser suite details
 
-Test QueryClients use mocked DTOs and immediate retry delays; no network calls or Java backend are required.
-
-### Browser and accessibility tests (Playwright)
-
-These tests run against the **production build** served by `vite preview`; every `/api/v1/**` request is intercepted and fulfilled by Playwright routes (fixtures in `e2e/support/api.ts`). `EventSource` is replaced before page scripts run by a controllable in-browser mock (`e2e/support/events.ts`) so stream opening, failures, reconnection, frames, and request counts are deterministic; by default it stays in `CONNECTING` without opening, preserving existing REST count assertions. These tests do **not** require or start the Java backend, and do not exercise live backend integration.
-
+- Tests run against the **production build** served by `vite preview`; every `/api/v1/**` request is intercepted and fulfilled by Playwright routes (`e2e/support/api.ts`). `EventSource` is replaced before page scripts run by a controllable in-browser mock (`e2e/support/events.ts`). These tests do not require or start the Java backend and do not replace backend integration testing.
 - Viewport projects: `desktop` 1440×900, `tablet` 768×1024, and `mobile` 390×844 (`isMobile`, `hasTouch`, `deviceScaleFactor: 2`).
-- Browser selection: by default the config auto-detects an already-installed Brave (`/Applications/Brave Browser.app/...`) then Google Chrome on macOS, so no browser download is needed. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chrome` to point at another binary, or set it to an empty string (`PLAYWRIGHT_CHROMIUM_EXECUTABLE=`) to use Playwright's bundled browser (install it once with `npx playwright install chromium`).
-- Server: `playwright.config.ts` runs `npm run build && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` (reused outside CI if already running). Set `PLAYWRIGHT_BASE_URL` to test an already-running server (for example a deployed preview); the config then reuses it instead of building.
-- Failure artifacts: screenshots and traces are kept on failure under `test-results/`; the HTML report is written to `playwright-report/` (both ignored by git).
-- Coverage:
-  - Every page (Overview, Devices, Health, Sentinel, Sentinel detail, History, Settings, 404) at all three viewports: renders with content, produces zero console/page errors, and has no document-level horizontal overflow.
-  - Loading states: delayed API responses show loading placeholders before content; a delayed lazy route chunk on initial load shows the `Loading page…` status fallback.
-  - API unavailable states: aborted requests show explicit per-page error states and retry controls; 404 states are distinct from failures; mocked resource console errors are filtered only in those failure-state tests.
-  - History: selector changes update URL, query parameters, summaries, and API request counts; shared URLs restore limit/tab; back/forward restores state from cache; tab switches make no duplicate requests; keyboard tabs; clamping/non-preset limits; empty tabs.
-  - Snapshot freshness: uses Playwright's fake clock (`page.clock.install/pauseAt/runFor`) to step from 2m old to exactly 5m (not stale) to 5m01s (stale with explanation) while asserting `/health` polling remains active and history is fetched once; pre-stale snapshots render the warning with the recorded timestamp.
-  - Chart alternatives: charts have accessible names/descriptions, data tables list timestamps oldest→newest with actual values and `Not measured` for missing measurements; a snapshot with no measurements shows an empty chart/table state.
-  - Overview: activity links, preserved links, health metrics visible while history hangs or fails, retry behavior, failed vs missing vs 404, stale hero freshness.
-  - Navigation: visiting every page via navigation and checking active state/heading/overflow; skip link; desktop collapsible sidebar regression; mobile drawer dialog semantics, initial focus, focus trap, Escape/focus return, close button, scrim, navigation-link close, route-change close, scroll lock.
-  - Route-level code splitting: initial load only fetches the current route chunk (and lazy chart chunk); each route chunk is requested once on first navigation.
-  - Live updates: a `device.status.changed` event updates the device inventory without a reload; `sentinel.report.published` refreshes the latest report and history without refetching immutable detail; malformed/unknown frames are ignored and bursts coalesce; connection loss shows Reconnecting/Disconnected while API status stays independent; native reconnection recovers missed data; `resync.required` refreshes every authoritative resource shown on the overview; single EventSource instance persists across SPA navigation.
-  - Accessibility: axe scans (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `best-practice`) on every page at every viewport, plus filtered History, the Overview API-unavailable state, the open mobile drawer at tablet/mobile, the collapsed desktop sidebar, and the live-update indicator in Connected/Reconnecting/Disconnected states.
-
-Current counts: Vitest **17 files / 119 tests**; Playwright **141 project-tests** (134 passing, 7 intentionally skipped because desktop-only tests do not run on tablet/mobile and drawer tests do not run on desktop).
+- Browser selection auto-detects installed Brave then Google Chrome on macOS. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chrome` for another binary, or set it to an empty string (`PLAYWRIGHT_CHROMIUM_EXECUTABLE=`) to use Playwright's bundled Chromium after installing it.
+- `playwright.config.ts` runs `npm run build && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` unless `PLAYWRIGHT_BASE_URL` points at an existing server, or a local server is reused outside CI. Failure screenshots/traces go under `test-results/`; the HTML report goes to `playwright-report/`.
+- `npm test` and the TypeScript/build commands use mocked data and make no network calls to a Java backend.
